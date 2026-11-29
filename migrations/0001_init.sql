@@ -217,3 +217,111 @@ CREATE TABLE segment_columns (
     UNIQUE (site_id, day, name),
     FOREIGN KEY (site_id, day) REFERENCES segments (site_id, day) ON DELETE CASCADE
 ) STRICT;
+
+-- Accounts (SPEC §9.2, §10) ------------------------------------------------
+
+CREATE TABLE users (
+    id                  INTEGER PRIMARY KEY,
+    email               TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    name                TEXT    NOT NULL DEFAULT '',
+    -- 'owner', 'admin' or 'viewer'.
+    role                TEXT    NOT NULL CHECK (role IN ('owner', 'admin', 'viewer')),
+    -- Argon2id PHC string; NULL until the user sets a password (invited or
+    -- imported users).
+    password_hash       TEXT,
+    password_changed_at INTEGER,
+    -- TOTP (RFC 6238). The secret is set while enrolling and confirmed by
+    -- totp_enabled; totp_last_step makes each code usable once.
+    totp_secret         BLOB,
+    totp_enabled        INTEGER NOT NULL DEFAULT 0,
+    totp_last_step      INTEGER,
+    -- Temporary 2FA lock after repeated failures (unix seconds).
+    locked_until        INTEGER,
+    created_at          INTEGER NOT NULL
+) STRICT;
+
+-- Sites an admin or viewer may access (owners see every site).
+CREATE TABLE user_sites (
+    user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    site_id INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, site_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE recovery_codes (
+    user_id   INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    -- SHA-256 of the normalised code.
+    code_hash BLOB    NOT NULL,
+    used_at   INTEGER,
+    PRIMARY KEY (user_id, code_hash)
+) STRICT, WITHOUT ROWID;
+
+-- Second factors beyond TOTP (WebAuthn passkeys from 1.1) get their own
+-- table keyed by user, so a user can hold several credentials.
+
+CREATE TABLE sessions (
+    id           INTEGER PRIMARY KEY,
+    -- SHA-256 of the 256-bit cookie token.
+    token_hash   BLOB    NOT NULL UNIQUE,
+    user_id      INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    -- 1 until the second factor is verified.
+    mfa_pending  INTEGER NOT NULL DEFAULT 0,
+    csrf_token   TEXT    NOT NULL,
+    -- "Firefox on Linux": a summary for the session list, not the user agent.
+    client       TEXT    NOT NULL DEFAULT '',
+    created_at   INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    expires_at   INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX sessions_user ON sessions (user_id);
+
+-- "Trust this browser" (30 days): skips the second factor on sign-in.
+CREATE TABLE trusted_browsers (
+    id         INTEGER PRIMARY KEY,
+    token_hash BLOB    NOT NULL UNIQUE,
+    user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    client     TEXT    NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+) STRICT;
+
+-- One-time links: invitations of new users, and password set/reset links
+-- for existing (for example imported) users. Valid 72 hours.
+CREATE TABLE invites (
+    id         INTEGER PRIMARY KEY,
+    token_hash BLOB    NOT NULL UNIQUE,
+    email      TEXT    NOT NULL COLLATE NOCASE,
+    role       TEXT    NOT NULL CHECK (role IN ('owner', 'admin', 'viewer')),
+    -- JSON array of site codes for admins and viewers.
+    sites      TEXT    NOT NULL DEFAULT '[]',
+    -- Set for password links of an existing user.
+    user_id    INTEGER REFERENCES users (id) ON DELETE CASCADE,
+    created_by INTEGER REFERENCES users (id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at    INTEGER
+) STRICT;
+
+-- API tokens (§10): shown once, stored hashed, identified by a prefix.
+CREATE TABLE api_tokens (
+    id           INTEGER PRIMARY KEY,
+    prefix       TEXT    NOT NULL UNIQUE,
+    token_hash   BLOB    NOT NULL,
+    name         TEXT    NOT NULL,
+    -- Bit set: 1 = read, 2 = count, 4 = admin.
+    scopes       INTEGER NOT NULL,
+    -- 1 = every site (including future ones), 0 = the sites in token_sites.
+    all_sites    INTEGER NOT NULL,
+    -- The token acts with at most its creator's permissions; NULL for
+    -- tokens made with the CLI, which act as the instance.
+    user_id      INTEGER REFERENCES users (id) ON DELETE CASCADE,
+    created_at   INTEGER NOT NULL,
+    expires_at   INTEGER,
+    last_used_at INTEGER
+) STRICT;
+
+CREATE TABLE token_sites (
+    token_id INTEGER NOT NULL REFERENCES api_tokens (id) ON DELETE CASCADE,
+    site_id  INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+    PRIMARY KEY (token_id, site_id)
+) STRICT, WITHOUT ROWID;
