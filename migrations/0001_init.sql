@@ -139,11 +139,10 @@ CREATE TABLE hits (
     -- The page (for events, the page the event happened on).
     path_id     INTEGER NOT NULL REFERENCES paths (id),
     event_id    INTEGER REFERENCES event_names (id),
-    -- The id of the visit's first hit.
+    -- The id of the visit's first hit (= visits.id).
     visit_id    INTEGER NOT NULL,
-    -- Bit 0 (1): this hit starts its visit.
-    -- Bit 1 (2): the visit is the visitor's first of the (UTC, salt) day;
-    --            set on every hit of that visit.
+    -- record::HIT_* bits: visit start, first visit of the visitor's (UTC,
+    -- salt) day, first view of this page today, first time this event today.
     flags       INTEGER NOT NULL,
     -- classify::Channel discriminant; channel and source are the visit's.
     channel     INTEGER NOT NULL,
@@ -162,3 +161,36 @@ CREATE TABLE hits (
 ) STRICT;
 
 CREATE INDEX hits_site_ts ON hits (site_id, ts);
+-- Page filters: the visits that include a page.
+CREATE INDEX hits_site_path_ts ON hits (site_id, path_id, ts);
+
+-- One row per visit, kept up to date by the writer. Visit-level metrics
+-- (visitors, visits, bounces, duration, entry and exit pages) come from
+-- here. Attributes are the visit's (its first hit's).
+CREATE TABLE visits (
+    -- The id of the visit's first hit.
+    id            INTEGER PRIMARY KEY,
+    site_id       INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+    start_ts      INTEGER NOT NULL,
+    end_ts        INTEGER NOT NULL,
+    pageviews     INTEGER NOT NULL,
+    events        INTEGER NOT NULL,
+    -- First and last page view; NULL while the visit has only events.
+    entry_path_id INTEGER REFERENCES paths (id),
+    exit_path_id  INTEGER REFERENCES paths (id),
+    -- record::VISIT_* bits: first visit of the visitor's day, and first of
+    -- the day with this channel, source, referrer, campaign, entry, exit.
+    flags         INTEGER NOT NULL,
+    channel       INTEGER NOT NULL,
+    source_id     INTEGER NOT NULL REFERENCES sources (id),
+    referrer_id   INTEGER REFERENCES referrers (id),
+    campaign_id   INTEGER REFERENCES campaigns (id),
+    browser_id    INTEGER NOT NULL REFERENCES browsers (id),
+    system_id     INTEGER NOT NULL REFERENCES systems (id),
+    device        INTEGER NOT NULL,
+    width         INTEGER,
+    location_id   INTEGER NOT NULL REFERENCES locations (id),
+    language      TEXT
+) STRICT;
+
+CREATE INDEX visits_site_start ON visits (site_id, start_ts);

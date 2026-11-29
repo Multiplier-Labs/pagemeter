@@ -260,7 +260,10 @@ async fn visits_are_classified_and_attributed() {
         r[0].referrer.as_deref(),
         Some("https://www.google.de/search")
     );
-    assert_eq!(r[0].flags, 3, "visit start + first visit of the day");
+    assert_eq!(
+        r[0].flags, 7,
+        "visit start + first visit + first view of the page"
+    );
     assert_eq!(r[0].visit_id, r[0].id);
     assert_eq!(r[0].browser, "Chrome 131");
     assert_eq!(r[0].system, "Windows 10");
@@ -269,7 +272,7 @@ async fn visits_are_classified_and_attributed() {
     assert_eq!(r[0].language.as_deref(), Some("et"));
     assert_eq!(r[1].path, "/pricing");
     assert_eq!(r[1].visit_id, r[0].visit_id, "same visit");
-    assert_eq!(r[1].flags, 2, "not a visit start");
+    assert_eq!(r[1].flags, 6, "not a visit start");
     assert_eq!(r[1].source, "Google", "attributed to the visit's source");
     // B
     assert_eq!(r[2].channel, 6);
@@ -287,6 +290,42 @@ async fn visits_are_classified_and_attributed() {
     // D, E
     assert_eq!((r[5].channel, r[5].source.as_str()), (5, "ChatGPT"));
     assert_eq!((r[6].channel, r[6].source.as_str()), (3, "Hacker News"));
+
+    // One visit row per visit, with entry, exit and counts.
+    let visits: Vec<(i64, i64, i64, String, String, i64)> = h
+        .conn()
+        .prepare(
+            "SELECT v.id, v.pageviews, v.events, e.path, x.path, v.flags FROM visits v
+             JOIN paths e ON e.id = v.entry_path_id JOIN paths x ON x.id = v.exit_path_id
+             ORDER BY v.id",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(visits.len(), 5);
+    assert_eq!(
+        visits[0],
+        (
+            r[0].id,
+            2,
+            0,
+            "/docs?a=1&b=2".into(),
+            "/pricing".into(),
+            127
+        )
+    );
+    assert_eq!((visits[2].1, visits[2].2), (1, 1), "page view + event");
     h.stop().await;
 }
 

@@ -10,7 +10,7 @@
 //!
 //! Visitor IDs, the daily salt and visit state live only in memory.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
@@ -18,14 +18,16 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
+
+use crate::record::Recorder;
 
 use crate::bots;
-use crate::classify::{Channel, Classifier};
+use crate::classify::Classifier;
 use crate::geo::Geo;
 use crate::metrics::Metrics;
 use crate::model::{Device, DropReason, Kind, PendingHit, width_bucket};
-use crate::normalize::{self, Campaign};
+use crate::normalize;
 use crate::sites::{Registry, canonical_ip};
 use crate::ua::{self, ClientHints};
 
@@ -34,10 +36,6 @@ pub const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
 pub const BATCH_SIZE: usize = 1000;
 /// Default capacity of the ingestion queue.
 pub const DEFAULT_QUEUE_SIZE: usize = 20_000;
-/// A gap longer than this ends a visit (§3).
-pub const VISIT_TIMEOUT: i64 = 30 * 60;
-/// A repeat of the same page within this many seconds is a reload (§4.7).
-pub const RELOAD_WINDOW: i64 = 10;
 /// Per-IP hits allowed per minute (§4.7).
 pub const RATE_LIMIT_PER_MINUTE: u32 = 300;
 
@@ -467,110 +465,11 @@ pub fn accept_language(header: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 // Writer
 
-#[derive(Debug, Clone)]
-struct ActiveVisit {
-    visit_id: i64,
-    last_ts: i64,
-    first_of_day: bool,
-    channel: Channel,
-    source_id: i64,
-    referrer_id: Option<i64>,
-    campaign_id: Option<i64>,
-    last_pageview: Option<(i64, i64)>,
-}
-
-/// In-memory visit state for the current salt epoch.
-#[derive(Debug, Default)]
-struct Visits {
-    epoch: i64,
-    active: HashMap<[u8; 16], ActiveVisit>,
-    /// Visitors seen this epoch (first 8 bytes of their ID), to set the
-    /// first-visit-of-the-day flag after their visit state is pruned.
-    seen: HashSet<u64>,
-    last_prune: i64,
-}
-
-impl Visits {
-    fn rotate_if_needed(&mut self, epoch: i64) {
-        if epoch > self.epoch {
-            self.epoch = epoch;
-            self.active.clear();
-            self.seen.clear();
-        }
-    }
-
-    fn prune(&mut self, now: i64) {
-        if now - self.last_prune < 60 {
-            return;
-        }
-        self.last_prune = now;
-        self.active.retain(|_, v| now - v.last_ts <= VISIT_TIMEOUT);
-    }
-}
-
-/// Bounded caches of dictionary ids. Cleared when they grow too large, and
-/// after a failed transaction (their ids may have been rolled back).
-#[derive(Debug, Default)]
-struct Dicts {
-    paths: HashMap<(i64, String), (i64, String)>,
-    events: HashMap<(i64, String), i64>,
-    sources: HashMap<String, i64>,
-    referrers: HashMap<String, i64>,
-    campaigns: HashMap<Campaign, i64>,
-    browsers: HashMap<(String, String), i64>,
-    systems: HashMap<(String, String), i64>,
-    locations: HashMap<(String, String), i64>,
-}
-
-const DICT_CACHE_MAX: usize = 50_000;
-
-impl Dicts {
-    fn clear(&mut self) {
-        *self = Dicts::default();
-    }
-
-    fn trim(&mut self) {
-        if self.paths.len() > DICT_CACHE_MAX {
-            self.paths.clear();
-        }
-        if self.events.len() > DICT_CACHE_MAX {
-            self.events.clear();
-        }
-        if self.referrers.len() > DICT_CACHE_MAX {
-            self.referrers.clear();
-        }
-        if self.campaigns.len() > DICT_CACHE_MAX {
-            self.campaigns.clear();
-        }
-        if self.sources.len() > DICT_CACHE_MAX {
-            self.sources.clear();
-        }
-    }
-}
-
-fn intern(
-    conn: &Connection,
-    select: &str,
-    insert: &str,
-    args: &[&dyn rusqlite::ToSql],
-) -> rusqlite::Result<i64> {
-    if let Some(id) = conn
-        .prepare_cached(select)?
-        .query_row(args, |r| r.get(0))
-        .optional()?
-    {
-        return Ok(id);
-    }
-    conn.prepare_cached(insert)?.execute(args)?;
-    Ok(conn.last_insert_rowid())
-}
-
 struct Writer {
     conn: Connection,
     metrics: Arc<Metrics>,
     ok: Arc<std::sync::atomic::AtomicBool>,
-    visits: Visits,
-    dicts: Dicts,
+    recorder: Recorder,
 }
 
 impl Writer {
@@ -583,8 +482,7 @@ impl Writer {
             conn,
             metrics,
             ok,
-            visits: Visits::default(),
-            dicts: Dicts::default(),
+            recorder: Recorder::new(),
         }
     }
 
@@ -616,7 +514,6 @@ impl Writer {
                 let _ = ack.send(());
             }
         }
-        // Senders are gone; anything still buffered was received above.
         if !batch.is_empty() {
             self.write(&mut batch);
         }
@@ -637,8 +534,7 @@ impl Writer {
 
     fn write(&mut self, batch: &mut Vec<PendingHit>) {
         let started = Instant::now();
-        let visits_before = self.visits.active.len();
-        let result = self.write_tx(batch);
+        let result = self.recorder.record(&self.conn, batch);
         self.metrics.batch_write.observe(started.elapsed());
         match result {
             Ok(reloads) => {
@@ -652,265 +548,12 @@ impl Writer {
                 for _ in 0..batch.len() {
                     self.metrics.drop_hit(DropReason::WriteError);
                 }
-                self.dicts.clear();
                 self.ok.store(false, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        tracing::trace!(hits = batch.len(), visits_before, "batch written");
         batch.clear();
-        self.dicts.trim();
-        self.visits.prune(jiff::Timestamp::now().as_second());
+        self.recorder.prune(jiff::Timestamp::now().as_second());
     }
-
-    /// Write one batch in a transaction. Returns the number of reloads
-    /// dropped.
-    fn write_tx(&mut self, batch: &[PendingHit]) -> rusqlite::Result<usize> {
-        let tx = self.conn.unchecked_transaction()?;
-        let mut next_id: i64 =
-            tx.query_row("SELECT coalesce(max(id), 0) + 1 FROM hits", [], |r| {
-                r.get(0)
-            })?;
-        let mut reloads = 0;
-        for hit in batch {
-            if insert_hit(&tx, &mut self.dicts, &mut self.visits, hit, next_id)? {
-                next_id += 1;
-            } else {
-                reloads += 1;
-            }
-        }
-        tx.commit()?;
-        Ok(reloads)
-    }
-}
-
-/// Assign `hit` to a visit and insert it with id `id`. Returns false if it
-/// was dropped as a reload.
-fn insert_hit(
-    conn: &Connection,
-    d: &mut Dicts,
-    visits: &mut Visits,
-    hit: &PendingHit,
-    id: i64,
-) -> rusqlite::Result<bool> {
-    visits.rotate_if_needed(hit.epoch);
-    let path_id = intern_path(conn, d, hit)?;
-
-    let existing = visits
-        .active
-        .get(&hit.visitor)
-        .filter(|v| (hit.ts - v.last_ts).abs() <= VISIT_TIMEOUT)
-        .cloned();
-    if hit.kind == Kind::Pageview
-        && let Some(v) = &existing
-        && let Some((p, t)) = v.last_pageview
-        && p == path_id
-        && (hit.ts - t) < RELOAD_WINDOW
-    {
-        return Ok(false);
-    }
-
-    let (visit, starts) = match existing {
-        Some(v) => (v, false),
-        None => {
-            let key = u64::from_le_bytes(hit.visitor[..8].try_into().unwrap());
-            let first_of_day = visits.seen.insert(key);
-            let source_id = cached(&mut d.sources, hit.source.name.clone(), || {
-                intern(
-                    conn,
-                    "SELECT id FROM sources WHERE name = ?1",
-                    "INSERT INTO sources (name) VALUES (?1)",
-                    &[&hit.source.name],
-                )
-            })?;
-            let referrer_id = match &hit.referrer {
-                Some(r) => Some(cached(&mut d.referrers, r.clone(), || {
-                    intern(
-                        conn,
-                        "SELECT id FROM referrers WHERE url = ?1",
-                        "INSERT INTO referrers (url) VALUES (?1)",
-                        &[r],
-                    )
-                })?),
-                None => None,
-            };
-            let campaign_id = if hit.campaign.is_empty() {
-                None
-            } else {
-                let c = &hit.campaign;
-                let f = |v: &Option<String>| v.clone().unwrap_or_default();
-                let (s, m, ca, co, t) = (
-                    f(&c.source),
-                    f(&c.medium),
-                    f(&c.campaign),
-                    f(&c.content),
-                    f(&c.term),
-                );
-                Some(cached(&mut d.campaigns, c.clone(), || {
-                    intern(
-                        conn,
-                        "SELECT id FROM campaigns WHERE source = ?1 AND medium = ?2 AND campaign = ?3
-                         AND content = ?4 AND term = ?5",
-                        "INSERT INTO campaigns (source, medium, campaign, content, term)
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
-                        &[&s, &m, &ca, &co, &t],
-                    )
-                })?)
-            };
-            (
-                ActiveVisit {
-                    visit_id: id,
-                    last_ts: hit.ts,
-                    first_of_day,
-                    channel: hit.source.channel,
-                    source_id,
-                    referrer_id,
-                    campaign_id,
-                    last_pageview: None,
-                },
-                true,
-            )
-        }
-    };
-
-    let event_id = match &hit.event {
-        Some(name) => Some(cached(&mut d.events, (hit.site_id, name.clone()), || {
-            intern(
-                conn,
-                "SELECT id FROM event_names WHERE site_id = ?1 AND name = ?2",
-                "INSERT INTO event_names (site_id, name) VALUES (?1, ?2)",
-                &[&hit.site_id, name],
-            )
-        })?),
-        None => None,
-    };
-    let browser = (
-        hit.ua.browser.clone(),
-        hit.ua.browser_version.clone().unwrap_or_default(),
-    );
-    let browser_id = cached(&mut d.browsers, browser.clone(), || {
-        intern(
-            conn,
-            "SELECT id FROM browsers WHERE name = ?1 AND version = ?2",
-            "INSERT INTO browsers (name, version) VALUES (?1, ?2)",
-            &[&browser.0, &browser.1],
-        )
-    })?;
-    let system = (
-        hit.ua.system.clone(),
-        hit.ua.system_version.clone().unwrap_or_default(),
-    );
-    let system_id = cached(&mut d.systems, system.clone(), || {
-        intern(
-            conn,
-            "SELECT id FROM systems WHERE name = ?1 AND version = ?2",
-            "INSERT INTO systems (name, version) VALUES (?1, ?2)",
-            &[&system.0, &system.1],
-        )
-    })?;
-    let location = (
-        hit.country.clone().unwrap_or_default(),
-        hit.region.clone().unwrap_or_default(),
-    );
-    let location_id = cached(&mut d.locations, location.clone(), || {
-        intern(
-            conn,
-            "SELECT id FROM locations WHERE country = ?1 AND region = ?2",
-            "INSERT INTO locations (country, region) VALUES (?1, ?2)",
-            &[&location.0, &location.1],
-        )
-    })?;
-
-    let flags = u8::from(starts) | (u8::from(visit.first_of_day) << 1);
-    conn.prepare_cached(
-        "INSERT INTO hits (id, site_id, ts, kind, path_id, event_id, visit_id, flags, channel,
-                           source_id, referrer_id, campaign_id, browser_id, system_id, device,
-                           width, location_id, language)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
-    )?
-    .execute(params![
-        id,
-        hit.site_id,
-        hit.ts,
-        hit.kind as u8,
-        path_id,
-        event_id,
-        visit.visit_id,
-        flags,
-        visit.channel as u8,
-        visit.source_id,
-        visit.referrer_id,
-        visit.campaign_id,
-        browser_id,
-        system_id,
-        hit.device as u8,
-        hit.width,
-        location_id,
-        hit.language,
-    ])?;
-
-    let mut visit = visit;
-    visit.last_ts = visit.last_ts.max(hit.ts);
-    if hit.kind == Kind::Pageview {
-        visit.last_pageview = Some((path_id, hit.ts));
-    }
-    visits.active.insert(hit.visitor, visit);
-    Ok(true)
-}
-
-fn cached<K: std::hash::Hash + Eq>(
-    cache: &mut HashMap<K, i64>,
-    key: K,
-    load: impl FnOnce() -> rusqlite::Result<i64>,
-) -> rusqlite::Result<i64> {
-    if let Some(id) = cache.get(&key) {
-        return Ok(*id);
-    }
-    let id = load()?;
-    cache.insert(key, id);
-    Ok(id)
-}
-
-/// Intern the path, updating its title when a page view brings a new one.
-fn intern_path(conn: &Connection, d: &mut Dicts, hit: &PendingHit) -> rusqlite::Result<i64> {
-    let key = (hit.site_id, hit.path.clone());
-    let new_title = match hit.kind {
-        Kind::Pageview => hit.title.as_deref(),
-        Kind::Event => None,
-    };
-    if let Some((id, title)) = d.paths.get_mut(&key) {
-        if let Some(t) = new_title
-            && t != title
-        {
-            conn.prepare_cached("UPDATE paths SET title = ?1 WHERE id = ?2")?
-                .execute(params![t, *id])?;
-            *title = t.to_string();
-        }
-        return Ok(*id);
-    }
-    let row: Option<(i64, String)> = conn
-        .prepare_cached("SELECT id, title FROM paths WHERE site_id = ?1 AND path = ?2")?
-        .query_row(params![hit.site_id, hit.path], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .optional()?;
-    let (id, title) = match row {
-        Some((id, title)) => match new_title {
-            Some(t) if t != title => {
-                conn.prepare_cached("UPDATE paths SET title = ?1 WHERE id = ?2")?
-                    .execute(params![t, id])?;
-                (id, t.to_string())
-            }
-            _ => (id, title),
-        },
-        None => {
-            let t = new_title.unwrap_or("");
-            conn.prepare_cached("INSERT INTO paths (site_id, path, title) VALUES (?1, ?2, ?3)")?
-                .execute(params![hit.site_id, hit.path, t])?;
-            (conn.last_insert_rowid(), t.to_string())
-        }
-    };
-    d.paths.insert(key, (id, title));
-    Ok(id)
 }
 
 // ---------------------------------------------------------------------------
@@ -939,17 +582,20 @@ pub fn apply_retention(
             .and_then(|d| d.in_tz(&site.timezone).ok())
             .map(|z| z.timestamp().as_second());
         let Some(cutoff) = cutoff else { continue };
-        loop {
-            let n = conn.execute(
-                "DELETE FROM hits WHERE id IN
-                   (SELECT id FROM hits WHERE site_id = ?1 AND ts < ?2 LIMIT 5000)",
-                params![site.id, cutoff],
-            )?;
-            deleted += n as u64;
-            if n < 5000 {
-                break;
+        for table in ["hits", "visits"] {
+            let col = if table == "hits" { "ts" } else { "start_ts" };
+            let sql = format!(
+                "DELETE FROM {table} WHERE id IN
+                   (SELECT id FROM {table} WHERE site_id = ?1 AND {col} < ?2 LIMIT 5000)"
+            );
+            loop {
+                let n = conn.execute(&sql, params![site.id, cutoff])?;
+                deleted += n as u64;
+                if n < 5000 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
             }
-            std::thread::sleep(Duration::from_millis(20));
         }
     }
     if deleted > 0 {

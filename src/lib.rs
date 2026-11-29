@@ -17,6 +17,7 @@ pub mod ingest;
 pub mod metrics;
 pub mod model;
 pub mod normalize;
+pub mod record;
 pub mod server;
 pub mod sites;
 pub mod ua;
