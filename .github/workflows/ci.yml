@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The tracker tests need chrome-headless-shell (Chrome for Testing);
+      # full Chrome doesn't exit after --dump-dom.
+      - name: Install chrome-headless-shell
+        run: |
+          url=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json \
+            | jq -r '.channels.Stable.downloads["chrome-headless-shell"][] | select(.platform == "linux64") | .url')
+          curl -fsSL -o /tmp/shell.zip "$url"
+          unzip -q /tmp/shell.zip -d /opt
+          echo "CHROME=/opt/chrome-headless-shell-linux64/chrome-headless-shell" >> "$GITHUB_ENV"
+          sudo apt-get update -q && sudo apt-get install -yq libnss3 libgbm1 libasound2t64 || true
+      - run: cargo test --all-targets --locked
+
+  script-size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tracker is at most 2 KB gzipped
+        run: |
+          size=$(gzip -9c assets/p.js | wc -c)
+          echo "assets/p.js: $size bytes gzipped"
+          test "$size" -le 2048
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses advisories bans sources
+
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: Reduced ingestion benchmark
+        run: PAGEMETER_LOG=warn ./target/release/pagemeter bench --hits 20000 --check
