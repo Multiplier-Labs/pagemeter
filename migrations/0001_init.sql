@@ -161,8 +161,6 @@ CREATE TABLE hits (
 ) STRICT;
 
 CREATE INDEX hits_site_ts ON hits (site_id, ts);
--- Page filters: the visits that include a page.
-CREATE INDEX hits_site_path_ts ON hits (site_id, path_id, ts);
 
 -- One row per visit, kept up to date by the writer. Visit-level metrics
 -- (visitors, visits, bounces, duration, entry and exit pages) come from

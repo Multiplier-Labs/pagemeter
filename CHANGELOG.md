@@ -23,3 +23,17 @@ All notable changes to this project are documented here. The format follows
   bot detection (`data/bots.toml`), country and region lookup.
 - CLI: `serve`, `site add|list|edit|delete`, `backup`, `bench`, `version`.
 - Daily retention job.
+- M2: statistics engine with the §3 definitions: summary metrics with
+  comparisons, DST-correct time series (minute to month), breakdowns of
+  every §8.4 dimension with search, sorting and pagination, `is` /
+  `is_not` / `contains` filters with globs, trending (risers, fallers,
+  newcomers) and realtime (live visitors, per-minute views, feed).
+- Periods `today` … `all` and custom ranges, with previous-period and
+  year-earlier comparisons (§8.2).
+- Columnar day segments: closed UTC days are compacted into varint-encoded
+  columns (about 30 bytes per hit) and scanned in Rust; a `visits` table
+  and per-day "first time" flags make visitor counts additive.
+- `pagemeter bench` also generates a year of synthetic traffic and times the
+  dashboard's widget queries against the §7.3 targets.
+- Golden tests: a hand-computed event log checked against both raw rows and
+  compacted segments.

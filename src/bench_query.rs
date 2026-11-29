@@ -332,11 +332,9 @@ pub fn run(args: &BenchArgs) -> Result<Vec<String>, BoxError> {
         )?;
         n
     };
-    let (last_ts,): (i64,) = conn.query_row(
-        "SELECT max(ts) FROM hits WHERE site_id = ?",
-        [site_id],
-        |r| Ok((r.get(0)?,)),
-    )?;
+    let last_ts = stats::data_bounds(&conn, site_id)?
+        .map(|b| b.1)
+        .ok_or("no data")?;
 
     let page_size: i64 = conn.pragma_query_value(None, "page_size", |r| r.get(0))?;
     let pages: i64 = conn.pragma_query_value(None, "page_count", |r| r.get(0))?;

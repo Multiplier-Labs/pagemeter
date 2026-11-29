@@ -17,7 +17,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -28,7 +28,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # The tracker tests need chrome-headless-shell (Chrome for Testing);
@@ -46,7 +46,7 @@ jobs:
   script-size:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Tracker is at most 2 KB gzipped
         run: |
           size=$(gzip -9c assets/p.js | wc -c)
@@ -56,7 +56,7 @@ jobs:
   deny:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses advisories bans sources
@@ -64,9 +64,11 @@ jobs:
   bench:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked
-      - name: Reduced ingestion benchmark
-        run: PAGEMETER_LOG=warn ./target/release/pagemeter bench --hits 20000 --check
+      # Ingestion targets are checked at this size; query timings are
+      # reported (their targets apply at 10 M hits).
+      - name: Reduced benchmark
+        run: PAGEMETER_LOG=warn ./target/release/pagemeter bench --hits 20000 --query-hits 500000 --check
