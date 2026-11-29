@@ -323,6 +323,14 @@ export async function render(root, ctx) {
       class: 'btn ghost small', type: 'button', 'aria-pressed': String(st.table),
       onclick: () => state.update({ view: st.table ? null : 'table' }), text: st.table ? 'Chart' : 'Table',
     });
+    const points = series.points.map((p) => ({
+      label: p.label,
+      value: p.values[st.metric],
+      previous: p.previous ? p.previous[st.metric] : null,
+      previousLabel: p.previous_label,
+      approximate: !!p.approximate,
+    }));
+    const approx = points.some((p) => p.approximate);
     mount(chartHead,
       h('div', { class: 'legend' },
         h('span', {}, h('span', { class: 'swatch current', 'aria-hidden': 'true' }), `${name}, ${fmt.range(info.start, info.end)}`),
@@ -334,14 +342,6 @@ export async function render(root, ctx) {
       approx ? h('p', { class: 'small muted', style: { width: '100%', margin: '4px 0 0' } },
         'Dotted parts include imported days rebuilt from aggregate data: visitors, bounce rate and visit duration are approximate there.') : null);
 
-    const points = series.points.map((p) => ({
-      label: p.label,
-      value: p.values[st.metric],
-      previous: p.previous ? p.previous[st.metric] : null,
-      previousLabel: p.previous_label,
-      approximate: !!p.approximate,
-    }));
-    const approx = points.some((p) => p.approximate);
     const labels = labelFns(series.granularity);
     const format = (v) => fmt.metric(st.metric, v);
     if (chart) { chart.destroy(); chart = null; }

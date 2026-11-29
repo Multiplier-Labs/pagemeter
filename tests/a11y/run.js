@@ -11,6 +11,21 @@
   var started = Date.now();
   var lastMutation = Date.now();
 
+  // Script errors and error messages the app shows: a page that renders its
+  // heading but fails to load data must fail the check too.
+  var errors = [];
+  window.addEventListener('error', function (e) { errors.push('uncaught: ' + (e.message || e)); });
+  window.addEventListener('unhandledrejection', function (e) { errors.push('unhandled rejection: ' + (e.reason && e.reason.message || e.reason)); });
+  function shownErrors() {
+    var out = errors.slice();
+    var els = document.querySelectorAll('#app .error-text, #app [role="alert"]');
+    for (var i = 0; i < els.length; i++) {
+      var t = (els[i].textContent || '').trim();
+      if (t) out.push('shown: ' + t);
+    }
+    return out;
+  }
+
   new MutationObserver(function () { lastMutation = Date.now(); })
     .observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
 
@@ -57,6 +72,7 @@
   }
 
   function finish(result) {
+    result.errors = shownErrors();
     var pre = document.createElement('pre');
     pre.id = 'a11y-result';
     pre.hidden = true;

@@ -428,9 +428,19 @@ fn seed(db: &Path) -> (String, String, String) {
         }
     }
     hits.sort_by_key(|h| h.ts);
+    let first_day = hits.first().map(|h| h.epoch);
     let mut rec = Recorder::new();
     for chunk in hits.chunk_by(|a, b| a.epoch == b.epoch) {
         rec.record(&conn, chunk).unwrap();
+    }
+    // An imported, approximate day (§13.2), so the chart's dotted segments
+    // and note render too.
+    if let Some(day) = first_day {
+        conn.execute(
+            "INSERT INTO approx_days (site_id, day) VALUES (?, ?)",
+            [site_id, day],
+        )
+        .unwrap();
     }
     ("a11y".to_string(), slug, secret)
 }
@@ -687,6 +697,9 @@ fn problems(job: &Job, r: &Result<serde_json::Value, String>, expect_ready: bool
     let mut out = Vec::new();
     if let Some(e) = v["error"].as_str() {
         out.push(format!("{}: {e}", job.label));
+    }
+    for e in v["errors"].as_array().into_iter().flatten() {
+        out.push(format!("{}: {}", job.label, e.as_str().unwrap_or("")));
     }
     if expect_ready && v["ready"] != serde_json::Value::Bool(true) {
         out.push(format!(

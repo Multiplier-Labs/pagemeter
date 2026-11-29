@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
+### Fixed
+
+- The overview failed to load ("Cannot access 'approx' before
+  initialization") for sites with imported approximate days.
+- The accessibility test now also fails on script errors and on error
+  messages shown in the page, and its data includes an approximate day.
+
 ## [0.2.0] - 2026-11-29
 
 The first release of the rewrite (the earlier 0.1 is archived as
