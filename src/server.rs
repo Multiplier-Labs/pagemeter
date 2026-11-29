@@ -76,15 +76,16 @@ pub fn router(state: AppState, api: Router) -> Router {
         .route(
             "/api/v1/",
             axum::routing::any(|| async { crate::api::ApiError::not_found("endpoint") }),
-        )
-        .layer(middleware::from_fn(security_headers))
-        .layer(middleware::from_fn_with_state(state.clone(), observe));
+        );
     let base = state.cfg.base_path.clone();
-    if base.is_empty() {
+    let mounted = if base.is_empty() {
         all
     } else {
-        Router::new().nest(&base, all)
-    }
+        Router::new().nest(&base, all).merge(crate::dashboard::base_alias(&base))
+    };
+    mounted
+        .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn_with_state(state.clone(), observe))
 }
 
 /// Web hardening headers (§10). The collection endpoints and the tracker

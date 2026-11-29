@@ -118,6 +118,14 @@ pub fn routes(base_path: &str) -> Router {
     )
 }
 
+/// With a base path, `<base>/` (trailing slash) also serves the dashboard;
+/// nesting alone only matches `<base>`.
+pub fn base_alias(base_path: &str) -> Router {
+    Router::new()
+        .route(&format!("{base_path}/"), get(page))
+        .with_state(shell(base_path))
+}
+
 /// Paths of every embedded file (for tests and size budgets).
 pub fn asset_paths() -> Vec<&'static str> {
     ASSETS.iter().map(|(p, _, _)| *p).collect()

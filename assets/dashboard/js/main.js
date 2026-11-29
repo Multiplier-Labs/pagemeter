@@ -143,7 +143,7 @@ async function loadView(name) {
 
 async function route() {
   const p = state.path();
-  if (ctx.me && current.update && current.path === p) {
+  if (current.update && current.path === p && (ctx.me || p.startsWith('/share/'))) {
     pickSite();
     if ((ctx.site && ctx.site.code) === current.site) { current.update(); return; }
   }
@@ -155,7 +155,7 @@ async function route() {
   if (share) {
     clearInterval(livePoll);
     const v = await loadView('share');
-    adopt(await v.render(app, { slug: decodeURIComponent(share[1]), live: !!share[2], themeButton }), null);
+    adopt(await v.render(app, { slug: decodeURIComponent(share[1]), live: !!share[2], themeButton }), p);
     return;
   }
 
