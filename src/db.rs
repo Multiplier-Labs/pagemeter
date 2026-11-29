@@ -78,6 +78,8 @@ fn create_private_file(path: &Path) -> std::io::Result<()> {
 /// Apply the connection settings every connection uses.
 fn configure(conn: &Connection) -> rusqlite::Result<()> {
     conn.busy_timeout(Duration::from_secs(5))?;
+    // `rarray(?)` lets queries take a list of ids as one parameter.
+    rusqlite::vtab::array::load_module(conn)?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -126,6 +128,7 @@ pub fn open_existing(path: &Path) -> Result<Connection> {
 pub fn open_in_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    rusqlite::vtab::array::load_module(&conn)?;
     migrate(&conn, None, 0)?;
     Ok(conn)
 }

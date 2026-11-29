@@ -194,3 +194,28 @@ CREATE TABLE visits (
 ) STRICT;
 
 CREATE INDEX visits_site_start ON visits (site_id, start_ts);
+
+-- Columnar segments ----------------------------------------------------------
+-- Closed UTC days are compacted from the hits and visits tables into one
+-- segment per site and day: each column of the day's visits and hits is a
+-- varint-encoded blob (segment::Column). Visits never span a UTC midnight
+-- (the visitor salt rotates then), so a day's segment is self-contained.
+-- A day's data is its segment plus any raw rows still in hits/visits.
+
+CREATE TABLE segments (
+    site_id INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+    -- UTC day number (unix seconds / 86400).
+    day     INTEGER NOT NULL,
+    hits    INTEGER NOT NULL,
+    visits  INTEGER NOT NULL,
+    PRIMARY KEY (site_id, day)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE segment_columns (
+    site_id INTEGER NOT NULL,
+    day     INTEGER NOT NULL,
+    name    TEXT    NOT NULL,
+    data    BLOB    NOT NULL,
+    UNIQUE (site_id, day, name),
+    FOREIGN KEY (site_id, day) REFERENCES segments (site_id, day) ON DELETE CASCADE
+) STRICT;

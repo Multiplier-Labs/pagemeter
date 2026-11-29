@@ -448,14 +448,14 @@ pub async fn start(cfg: ServeConfig) -> Result<Running, BoxError> {
         }));
     }
 
-    // Daily retention job (§6), on its own thread and connection.
+    // Compaction and the daily retention job (§6), on their own thread.
     {
         let db = cfg.db.clone();
         let sites = sites.clone();
         let stop = stop_flag.clone();
         std::thread::Builder::new()
-            .name("pagemeter-retention".into())
-            .spawn(move || retention_loop(&db, &sites, &stop))?;
+            .name("pagemeter-maintenance".into())
+            .spawn(move || maintenance_loop(&db, &sites, &stop))?;
     }
 
     let state = AppState {
@@ -526,25 +526,49 @@ pub async fn start(cfg: ServeConfig) -> Result<Running, BoxError> {
     })
 }
 
-fn retention_loop(db: &std::path::Path, sites: &Registry, stop: &AtomicBool) {
-    let mut next = Instant::now() + Duration::from_secs(60);
+/// Compaction runs this long after UTC midnight at the earliest, so the
+/// live view's 30-minute window never needs the day just closed.
+const COMPACTION_GRACE: i64 = 3600;
+
+/// The UTC day before which every day is closed and may be compacted.
+pub fn compactable_before(now: i64) -> i64 {
+    (now - COMPACTION_GRACE).div_euclid(crate::segment::DAY)
+}
+
+/// Background maintenance: compact closed days every 5 minutes and apply
+/// retention daily, on its own connection.
+fn maintenance_loop(db: &std::path::Path, sites: &Registry, stop: &AtomicBool) {
+    let mut next_compaction = Instant::now() + Duration::from_secs(5);
+    let mut next_retention = Instant::now() + Duration::from_secs(60);
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(500));
-        if Instant::now() < next {
-            continue;
+        let now = Instant::now();
+        if now >= next_compaction {
+            next_compaction = now + Duration::from_secs(300);
+            let today = compactable_before(jiff::Timestamp::now().as_second());
+            let result = crate::db::open_existing(db)
+                .map_err(|e| e.to_string())
+                .and_then(|conn| crate::segment::compact(&conn, today).map_err(|e| e.to_string()));
+            match result {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(days = n, "compacted closed days into segments"),
+                Err(e) => tracing::warn!(error = %e, "compaction failed"),
+            }
         }
-        next = Instant::now() + Duration::from_secs(24 * 3600);
-        let result = crate::db::open_existing(db).and_then(|conn| {
-            Ok(crate::ingest::apply_retention(
-                &conn,
-                &sites.all(),
-                jiff::Timestamp::now(),
-            )?)
-        });
-        match result {
-            Ok(0) => {}
-            Ok(n) => tracing::info!(deleted = n, "retention applied"),
-            Err(e) => tracing::warn!(error = %e, "retention job failed"),
+        if now >= next_retention {
+            next_retention = now + Duration::from_secs(24 * 3600);
+            let result = crate::db::open_existing(db).and_then(|conn| {
+                Ok(crate::ingest::apply_retention(
+                    &conn,
+                    &sites.all(),
+                    jiff::Timestamp::now(),
+                )?)
+            });
+            match result {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(deleted = n, "retention applied"),
+                Err(e) => tracing::warn!(error = %e, "retention job failed"),
+            }
         }
     }
 }

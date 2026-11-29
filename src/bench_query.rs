@@ -218,6 +218,8 @@ fn generate(conn: &Connection, site_id: i64, hits: u64, end_day: i64) -> Result<
             recorder.record(conn, chunk)?;
         }
         recorder.prune((day + 1) * 86_400);
+        // Compact the previous day, as the server does once a day closes.
+        crate::segment::compact(conn, day)?;
         written += day_hits.len() as u64;
         if day.rem_euclid(30) == 0 {
             eprint!(
@@ -324,6 +326,7 @@ pub fn run(args: &BenchArgs) -> Result<Vec<String>, BoxError> {
     } else {
         conn.execute_batch("PRAGMA synchronous = OFF;")?;
         let n = generate(&conn, site_id, args.query_hits, end_day)?;
+        crate::segment::compact(&conn, end_day + 1)?;
         conn.execute_batch(
             "PRAGMA synchronous = NORMAL; PRAGMA wal_checkpoint(TRUNCATE); ANALYZE;",
         )?;

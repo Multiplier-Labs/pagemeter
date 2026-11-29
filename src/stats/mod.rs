@@ -32,8 +32,10 @@ pub mod period;
 
 use std::collections::HashMap;
 
+use std::rc::Rc;
+
 use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, params_from_iter};
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::classify::Channel;
@@ -42,7 +44,8 @@ use crate::record::{
     VISIT_FIRST_CHANNEL, VISIT_FIRST_ENTRY, VISIT_FIRST_EXIT, VISIT_FIRST_REFERRER,
     VISIT_FIRST_SOURCE,
 };
-use filter::{Dimension, Filter, Op, Scope, Sql, Table, compile_all};
+use crate::segment::{self, DAY, Day};
+use filter::{Dimension, Field, Filter, Op, Pred};
 use period::{Bucket, Granularity, Range};
 
 #[derive(Debug)]
@@ -71,6 +74,15 @@ impl From<rusqlite::Error> for StatsError {
 impl From<filter::FilterError> for StatsError {
     fn from(e: filter::FilterError) -> Self {
         StatsError::Invalid(e.0)
+    }
+}
+
+impl From<segment::Error> for StatsError {
+    fn from(e: segment::Error) -> Self {
+        match e {
+            segment::Error::Db(e) => StatsError::Db(e),
+            segment::Error::Decode(e) => StatsError::Invalid(e.to_string()),
+        }
     }
 }
 
@@ -123,18 +135,6 @@ struct Agg {
 }
 
 impl Agg {
-    fn add(&mut self, o: &Agg) {
-        self.visits += o.visits;
-        self.bounces += o.bounces;
-        self.duration_sum += o.duration_sum;
-        self.duration_n += o.duration_n;
-        self.visit_visitors += o.visit_visitors;
-        self.pageviews += o.pageviews;
-        self.events += o.events;
-        self.first_pages += o.first_pages;
-        self.first_events += o.first_events;
-    }
-
     fn visitors(&self, src: VisitorSource) -> i64 {
         match src {
             VisitorSource::Visits(_) => self.visit_visitors,
@@ -210,82 +210,139 @@ fn dimension_flag(d: Dimension) -> u8 {
     }
 }
 
-fn scope(site: &SiteRef, r: &Range) -> Scope {
-    Scope {
-        site_id: site.id,
-        start: r.start,
-        end: r.end,
-    }
+// ---------------------------------------------------------------------------
+// Scanning
+
+/// Visits and hits of one day that fall in the range and pass the filters.
+struct Selected {
+    visits: Vec<bool>,
+    hits: Vec<bool>,
 }
 
-/// Aggregates for `[r.start, r.end)`, grouped into slots of `slot` seconds
-/// (or one group when `slot` is 0).
-fn aggregate(
+#[inline]
+fn visit_attr(p: &Pred, d: &Day, v: usize) -> bool {
+    let id = match p.field {
+        Field::Entry => d.v_entry[v],
+        Field::Exit => d.v_exit[v],
+        Field::Channel => u32::from(d.v_channel[v]),
+        Field::Source => d.v_source[v],
+        Field::Referrer => d.v_referrer[v],
+        Field::Campaign => d.v_campaign[v],
+        Field::Location => d.v_location[v],
+        Field::Browser => d.v_browser[v],
+        Field::System => d.v_system[v],
+        Field::Device => u32::from(d.v_device[v]),
+        Field::Language => u32::from(d.v_language[v]),
+        Field::Path | Field::Event => unreachable!("hit fields"),
+    };
+    p.set.contains(id)
+}
+
+fn select(d: &Day, r: &Range, preds: &[Pred]) -> Selected {
+    // Visits that include a hit matching each page/event predicate.
+    let includes: Vec<Option<Vec<bool>>> = preds
+        .iter()
+        .map(|p| {
+            let field = p.field;
+            if !matches!(field, Field::Path | Field::Event) {
+                return None;
+            }
+            let mut has = vec![false; d.visits()];
+            for h in 0..d.hits() {
+                let m = match field {
+                    Field::Path => p.set.contains(d.h_path[h]),
+                    _ => d.h_kind[h] == 1 && p.set.contains(d.h_event[h]),
+                };
+                if m {
+                    has[d.h_visit[h] as usize] = true;
+                }
+            }
+            Some(has)
+        })
+        .collect();
+    let visits = (0..d.visits())
+        .map(|v| {
+            (r.start..r.end).contains(&d.v_start[v])
+                && preds.iter().zip(&includes).all(|(p, inc)| {
+                    let m = match inc {
+                        Some(has) => has[v],
+                        None => visit_attr(p, d, v),
+                    };
+                    m != p.negate
+                })
+        })
+        .collect();
+    let hits = (0..d.hits())
+        .map(|h| {
+            (r.start..r.end).contains(&d.h_ts[h])
+                && preds.iter().zip(&includes).all(|(p, inc)| {
+                    let v = d.h_visit[h] as usize;
+                    let m = match p.field {
+                        Field::Path => p.set.contains(d.h_path[h]),
+                        Field::Event if d.h_kind[h] == 1 => p.set.contains(d.h_event[h]),
+                        Field::Event => inc.as_ref().is_some_and(|has| has[v]),
+                        _ => visit_attr(p, d, v),
+                    };
+                    m != p.negate
+                })
+        })
+        .collect();
+    Selected { visits, hits }
+}
+
+/// Run `f` over every day touching the range, with the selected rows.
+fn scan(
     conn: &Connection,
     site: &SiteRef,
     r: &Range,
-    filters: &[Filter],
-    vflag: u8,
-    slot: i64,
-) -> Result<HashMap<i64, Agg>> {
-    let sc = scope(site, r);
-    let mut out: HashMap<i64, Agg> = HashMap::new();
-    let group = |col: &str| {
-        if slot > 0 {
-            (
-                format!("{col} / {slot}"),
-                format!(" GROUP BY {col} / {slot}"),
-            )
-        } else {
-            ("0".to_string(), String::new())
+    preds: &[Pred],
+    mut f: impl FnMut(&Day, &Selected),
+) -> Result<()> {
+    if r.end <= r.start {
+        return Ok(());
+    }
+    let from = r.start.div_euclid(DAY);
+    let to = (r.end - 1).div_euclid(DAY);
+    segment::for_each_day(conn, site.id, from, to, |d| {
+        let sel = select(d, r, preds);
+        f(d, &sel);
+    })?;
+    Ok(())
+}
+
+/// A read transaction, so segments and raw rows are seen consistently
+/// while compaction runs.
+fn snapshot(conn: &Connection) -> Result<rusqlite::Transaction<'_>> {
+    Ok(conn.unchecked_transaction()?)
+}
+
+fn add_visit(a: &mut Agg, d: &Day, v: usize, vflag: u8) {
+    a.visits += 1;
+    let (pv, ev) = (d.v_pageviews[v], d.v_events[v]);
+    if pv == 1 && ev == 0 {
+        a.bounces += 1;
+    }
+    if pv + ev > 1 {
+        a.duration_sum += d.v_end[v] - d.v_start[v];
+        a.duration_n += 1;
+    }
+    if d.v_flags[v] & vflag != 0 {
+        a.visit_visitors += 1;
+    }
+}
+
+fn add_hit(a: &mut Agg, d: &Day, h: usize) {
+    if d.h_kind[h] == 0 {
+        a.pageviews += 1;
+    } else {
+        a.events += 1;
+        if d.h_flags[h] & HIT_FIRST_EVENT != 0 {
+            a.first_events += 1;
         }
-    };
-
-    let (key, grp) = group("v.start_ts");
-    let f = compile_all(Table::Visits, filters, &sc);
-    let sql = format!(
-        "SELECT {key}, count(*), sum(v.pageviews = 1 AND v.events = 0),
-                sum(CASE WHEN v.pageviews + v.events > 1 THEN v.end_ts - v.start_ts ELSE 0 END),
-                sum(v.pageviews + v.events > 1), sum((v.flags & {vflag}) != 0)
-         FROM visits v
-         WHERE v.site_id = ? AND v.start_ts >= ? AND v.start_ts < ?{}{grp}",
-        f.text
-    );
-    let mut params: Vec<Value> = vec![site.id.into(), r.start.into(), r.end.into()];
-    params.extend(f.params);
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let mut rows = stmt.query(params_from_iter(params))?;
-    while let Some(row) = rows.next()? {
-        let a = out.entry(row.get(0)?).or_default();
-        a.visits += row.get::<_, Option<i64>>(1)?.unwrap_or(0);
-        a.bounces += row.get::<_, Option<i64>>(2)?.unwrap_or(0);
-        a.duration_sum += row.get::<_, Option<i64>>(3)?.unwrap_or(0);
-        a.duration_n += row.get::<_, Option<i64>>(4)?.unwrap_or(0);
-        a.visit_visitors += row.get::<_, Option<i64>>(5)?.unwrap_or(0);
     }
-
-    let (key, grp) = group("h.ts");
-    let f = compile_all(Table::Hits, filters, &sc);
-    let sql = format!(
-        "SELECT {key}, sum(h.kind = 0), sum(h.kind = 1),
-                sum((h.flags & {HIT_FIRST_PATH}) != 0),
-                sum(h.kind = 1 AND (h.flags & {HIT_FIRST_EVENT}) != 0)
-         FROM hits h
-         WHERE h.site_id = ? AND h.ts >= ? AND h.ts < ?{}{grp}",
-        f.text
-    );
-    let mut params: Vec<Value> = vec![site.id.into(), r.start.into(), r.end.into()];
-    params.extend(f.params);
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let mut rows = stmt.query(params_from_iter(params))?;
-    while let Some(row) = rows.next()? {
-        let a = out.entry(row.get(0)?).or_default();
-        a.pageviews += row.get::<_, Option<i64>>(1)?.unwrap_or(0);
-        a.events += row.get::<_, Option<i64>>(2)?.unwrap_or(0);
-        a.first_pages += row.get::<_, Option<i64>>(3)?.unwrap_or(0);
-        a.first_events += row.get::<_, Option<i64>>(4)?.unwrap_or(0);
+    if d.h_flags[h] & HIT_FIRST_PATH != 0 {
+        a.first_pages += 1;
     }
-    Ok(out)
 }
 
 fn vflag_of(src: VisitorSource) -> u8 {
@@ -417,21 +474,34 @@ fn total(
     conn: &Connection,
     site: &SiteRef,
     r: &Range,
-    filters: &[Filter],
+    preds: &[Pred],
     src: VisitorSource,
 ) -> Result<Agg> {
-    let groups = aggregate(conn, site, r, filters, vflag_of(src), 0)?;
-    Ok(groups.into_values().fold(Agg::default(), |mut a, b| {
-        a.add(&b);
-        a
-    }))
+    let vflag = vflag_of(src);
+    let mut a = Agg::default();
+    scan(conn, site, r, preds, |d, sel| {
+        for (v, ok) in sel.visits.iter().enumerate() {
+            if *ok {
+                add_visit(&mut a, d, v, vflag);
+            }
+        }
+        for (h, ok) in sel.hits.iter().enumerate() {
+            if *ok {
+                add_hit(&mut a, d, h);
+            }
+        }
+    })?;
+    Ok(a)
 }
 
 pub fn summary(conn: &Connection, site: &SiteRef, q: &Query) -> Result<Summary> {
+    let tx = snapshot(conn)?;
+    let conn = &*tx;
+    let preds = filter::resolve(conn, site.id, &q.filters)?;
     let src = visitor_source(&q.filters);
-    let cur = total(conn, site, &q.range, &q.filters, src)?;
+    let cur = total(conn, site, &q.range, &preds, src)?;
     let prev = match &q.compare {
-        Some(c) => Some(total(conn, site, c, &q.filters, src)?),
+        Some(c) => Some(total(conn, site, c, &preds, src)?),
         None => None,
     };
     let v = |m: Metric| value2(cur.metric(m, src), prev.and_then(|p| p.metric(m, src)));
@@ -474,23 +544,28 @@ fn bucketed(
     conn: &Connection,
     site: &SiteRef,
     r: &Range,
-    filters: &[Filter],
+    preds: &[Pred],
     src: VisitorSource,
     buckets: &[Bucket],
-    g: Granularity,
 ) -> Result<Vec<Agg>> {
-    // Local hour boundaries fall on UTC quarter hours in every zone in use,
-    // so 15-minute slots map exactly onto buckets.
-    let slot = if g == Granularity::Minute { 60 } else { 900 };
-    let groups = aggregate(conn, site, r, filters, vflag_of(src), slot)?;
+    let vflag = vflag_of(src);
     let mut out = vec![Agg::default(); buckets.len()];
-    for (k, a) in groups {
-        let t = k * slot;
+    let find = |t: i64| {
         let i = buckets.partition_point(|b| b.start <= t);
-        if i > 0 && t < buckets[i - 1].end {
-            out[i - 1].add(&a);
+        (i > 0 && t < buckets[i - 1].end).then(|| i - 1)
+    };
+    scan(conn, site, r, preds, |d, sel| {
+        for (v, ok) in sel.visits.iter().enumerate() {
+            if *ok && let Some(i) = find(d.v_start[v]) {
+                add_visit(&mut out[i], d, v, vflag);
+            }
         }
-    }
+        for (h, ok) in sel.hits.iter().enumerate() {
+            if *ok && let Some(i) = find(d.h_ts[h]) {
+                add_hit(&mut out[i], d, h);
+            }
+        }
+    })?;
     Ok(out)
 }
 
@@ -504,13 +579,16 @@ pub fn timeseries(
     if metrics.is_empty() {
         return Err(StatsError::Invalid("no metrics requested".into()));
     }
+    let tx = snapshot(conn)?;
+    let conn = &*tx;
+    let preds = filter::resolve(conn, site.id, &q.filters)?;
     let src = visitor_source(&q.filters);
     let buckets = period::buckets(&q.range, g, &site.tz)?;
-    let cur = bucketed(conn, site, &q.range, &q.filters, src, &buckets, g)?;
+    let cur = bucketed(conn, site, &q.range, &preds, src, &buckets)?;
     let prev = match &q.compare {
         Some(c) => {
             let pb = period::buckets(c, g, &site.tz)?;
-            let pa = bucketed(conn, site, c, &q.filters, src, &pb, g)?;
+            let pa = bucketed(conn, site, c, &preds, src, &pb)?;
             Some((pb, pa))
         }
         None => None,
@@ -647,77 +725,6 @@ pub struct Breakdown {
     pub items: Vec<Item>,
 }
 
-/// How a dimension is grouped: the SQL key expression on alias `a` and the
-/// join it needs (`{a}` is substituted).
-struct DimSql {
-    key: &'static str,
-    join: &'static str,
-    /// Exclude rows whose key is empty (no referrer, no campaign value…).
-    skip_empty: bool,
-}
-
-fn dim_sql(d: Dimension) -> DimSql {
-    let j = |key, join, skip_empty| DimSql {
-        key,
-        join,
-        skip_empty,
-    };
-    match d {
-        Dimension::Page => j("d.path", "JOIN paths d ON d.id = {a}.path_id", false),
-        Dimension::Event => j("d.name", "JOIN event_names d ON d.id = {a}.event_id", false),
-        Dimension::EntryPage => j("d.path", "JOIN paths d ON d.id = {a}.entry_path_id", false),
-        Dimension::ExitPage => j("d.path", "JOIN paths d ON d.id = {a}.exit_path_id", false),
-        Dimension::Channel => j("CAST({a}.channel AS TEXT)", "", false),
-        Dimension::Device => j("CAST({a}.device AS TEXT)", "", false),
-        Dimension::Language => j("coalesce({a}.language, '')", "", false),
-        Dimension::Source => j("d.name", "JOIN sources d ON d.id = {a}.source_id", false),
-        Dimension::Referrer => j("d.url", "JOIN referrers d ON d.id = {a}.referrer_id", true),
-        Dimension::UtmSource => j(
-            "d.source",
-            "JOIN campaigns d ON d.id = {a}.campaign_id",
-            true,
-        ),
-        Dimension::UtmMedium => j(
-            "d.medium",
-            "JOIN campaigns d ON d.id = {a}.campaign_id",
-            true,
-        ),
-        Dimension::UtmCampaign => j(
-            "d.campaign",
-            "JOIN campaigns d ON d.id = {a}.campaign_id",
-            true,
-        ),
-        Dimension::UtmContent => j(
-            "d.content",
-            "JOIN campaigns d ON d.id = {a}.campaign_id",
-            true,
-        ),
-        Dimension::UtmTerm => j("d.term", "JOIN campaigns d ON d.id = {a}.campaign_id", true),
-        Dimension::Country => j(
-            "d.country",
-            "JOIN locations d ON d.id = {a}.location_id",
-            false,
-        ),
-        Dimension::Region => j(
-            "d.region",
-            "JOIN locations d ON d.id = {a}.location_id",
-            true,
-        ),
-        Dimension::Browser => j("d.name", "JOIN browsers d ON d.id = {a}.browser_id", false),
-        Dimension::BrowserVersion => j(
-            "trim(d.name || ' ' || d.version)",
-            "JOIN browsers d ON d.id = {a}.browser_id",
-            false,
-        ),
-        Dimension::System => j("d.name", "JOIN systems d ON d.id = {a}.system_id", false),
-        Dimension::SystemVersion => j(
-            "trim(d.name || ' ' || d.version)",
-            "JOIN systems d ON d.id = {a}.system_id",
-            false,
-        ),
-    }
-}
-
 pub fn channel_label(c: Channel) -> &'static str {
     match c {
         Channel::Direct => "Direct",
@@ -755,7 +762,8 @@ fn present(d: Dimension, key: String) -> (String, Option<String>) {
 /// A grouped row: stored key, counts and page title (for page dimensions).
 type Row = (String, Counts, Option<String>);
 
-/// One grouped row: key → (visitors, pageviews-or-events, visits).
+/// Counts for one value: visitors, page views (events for the event
+/// dimension), visits.
 #[derive(Debug, Clone, Copy, Default)]
 struct Counts {
     visitors: i64,
@@ -763,177 +771,291 @@ struct Counts {
     visits: i64,
 }
 
-/// Group rows of `table` by the dimension key. With `keys`, only those keys
-/// (for comparison and secondary metrics); otherwise sorted and paginated.
-#[allow(clippy::too_many_arguments)]
-fn group(
-    conn: &Connection,
-    site: &SiteRef,
-    r: &Range,
-    filters: &[Filter],
-    d: Dimension,
-    table: Table,
-    keys: Option<&[String]>,
-    opts: &BreakdownOptions,
-) -> Result<(Vec<Row>, i64)> {
-    let ds = dim_sql(d);
-    let sc = scope(site, r);
-    let (alias, from, time, metrics) = match table {
-        Table::Hits => {
-            let (kind, flag) = if d == Dimension::Event {
-                (1, HIT_FIRST_EVENT)
-            } else {
-                (0, HIT_FIRST_PAGE)
-            };
-            // Page views per value of a visit-level dimension count all page
-            // views; visitors there come from visits instead.
-            let visitors = if d.is_hit_level() {
-                format!("sum((h.flags & {flag}) != 0)")
-            } else {
-                "0".to_string()
-            };
-            (
-                "h",
-                "hits h",
-                format!("h.ts >= ? AND h.ts < ? AND h.kind = {kind}"),
-                format!("{visitors}, count(*), 0"),
-            )
-        }
-        Table::Visits => (
-            "v",
-            "visits v",
-            "v.start_ts >= ? AND v.start_ts < ?".to_string(),
-            format!(
-                "sum((v.flags & {}) != 0), sum(v.pageviews), count(*)",
-                dimension_flag(d)
-            ),
-        ),
-    };
-    let key = ds.key.replace("{a}", alias);
-    let join = ds.join.replace("{a}", alias);
-    let title = if matches!(
-        d,
-        Dimension::Page | Dimension::EntryPage | Dimension::ExitPage
-    ) {
-        "max(d.title)"
-    } else {
-        "NULL"
-    };
-    let f = compile_all(table, filters, &sc);
-    let mut where_extra = Sql::default();
-    if ds.skip_empty {
-        where_extra.text.push_str(&format!(" AND {key} != ''"));
-    }
-    if let Some(s) = opts.search.as_deref().filter(|s| !s.is_empty()) {
-        where_extra
-            .text
-            .push_str(&format!(" AND {key} LIKE ? ESCAPE '\\'"));
-        let esc: String = s
-            .chars()
-            .flat_map(|c| {
-                if matches!(c, '%' | '_' | '\\') {
-                    vec!['\\', c]
-                } else {
-                    vec![c]
-                }
-            })
-            .collect();
-        where_extra.params.push(format!("%{esc}%").into());
-    }
-    if let Some(keys) = keys {
-        if keys.is_empty() {
-            return Ok((Vec::new(), 0));
-        }
-        where_extra.text.push_str(&format!(
-            " AND {key} IN ({})",
-            vec!["?"; keys.len()].join(",")
-        ));
-        where_extra
-            .params
-            .extend(keys.iter().map(|k| Value::from(k.clone())));
-    }
-    let order = match (opts.sort, table) {
-        (Sort::Visitors, Table::Visits) => "3 DESC, 5 DESC, 1",
-        (Sort::Visitors, Table::Hits) => "3 DESC, 4 DESC, 1",
-        (Sort::Pageviews, _) => "4 DESC, 3 DESC, 1",
-    };
-    let page = if keys.is_some() {
-        String::new()
-    } else {
-        format!(
-            " ORDER BY {order} LIMIT {} OFFSET {}",
-            opts.limit, opts.offset
-        )
-    };
-    let sql = format!(
-        "SELECT {key}, {title}, {metrics}, count(*) OVER ()
-         FROM {from} {join}
-         WHERE {alias}.site_id = ? AND {time}{}{}
-         GROUP BY 1{page}",
-        f.text, where_extra.text
-    );
-    let mut params: Vec<Value> = vec![site.id.into(), r.start.into(), r.end.into()];
-    params.extend(f.params);
-    params.extend(where_extra.params);
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let mut rows = stmt.query(params_from_iter(params))?;
-    let mut out = Vec::new();
-    let mut total = 0;
-    while let Some(row) = rows.next()? {
-        let key: Option<String> = row.get(0)?;
-        let title: Option<String> = row.get(1)?;
-        let c = Counts {
-            visitors: row.get::<_, Option<i64>>(2)?.unwrap_or(0),
-            count: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
-            visits: row.get::<_, Option<i64>>(4)?.unwrap_or(0),
-        };
-        total = row.get(5)?;
-        out.push((key.unwrap_or_default(), c, title.filter(|t| !t.is_empty())));
-    }
-    Ok((out, total))
+/// Marks a value to leave out of a breakdown (no referrer, empty UTM value).
+const SKIP: u32 = u32::MAX;
+
+/// How a dimension's raw id maps to a breakdown group.
+enum Grouping {
+    /// The raw id or code is the group.
+    Direct,
+    /// Several ids share a name (browser name across versions, country
+    /// across regions, UTM values): id → index into `names`.
+    Named { map: Vec<u32>, names: Vec<String> },
 }
 
-fn breakdown_counts(
+impl Grouping {
+    #[inline]
+    fn group(&self, raw: u32) -> u32 {
+        match self {
+            Grouping::Direct => raw,
+            Grouping::Named { map, .. } => map.get(raw as usize).copied().unwrap_or(SKIP),
+        }
+    }
+}
+
+fn named(conn: &Connection, sql: &str, skip_empty: bool) -> Result<Grouping> {
+    let mut map = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut index: HashMap<String, u32> = HashMap::new();
+    let mut stmt = conn.prepare_cached(sql)?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let id: u32 = r.get(0)?;
+        let name: String = r.get(1)?;
+        let g = if skip_empty && name.is_empty() {
+            SKIP
+        } else {
+            *index.entry(name.clone()).or_insert_with(|| {
+                names.push(name);
+                (names.len() - 1) as u32
+            })
+        };
+        if map.len() <= id as usize {
+            map.resize(id as usize + 1, SKIP);
+        }
+        map[id as usize] = g;
+    }
+    Ok(Grouping::Named { map, names })
+}
+
+fn grouping(conn: &Connection, d: Dimension) -> Result<Grouping> {
+    let campaign = |col: &str| named(conn, &format!("SELECT id, {col} FROM campaigns"), true);
+    Ok(match d {
+        Dimension::UtmSource => campaign("source")?,
+        Dimension::UtmMedium => campaign("medium")?,
+        Dimension::UtmCampaign => campaign("campaign")?,
+        Dimension::UtmContent => campaign("content")?,
+        Dimension::UtmTerm => campaign("term")?,
+        Dimension::Country => named(conn, "SELECT id, country FROM locations", false)?,
+        Dimension::Region => named(conn, "SELECT id, region FROM locations", true)?,
+        Dimension::Browser => named(conn, "SELECT id, name FROM browsers", false)?,
+        Dimension::System => named(conn, "SELECT id, name FROM systems", false)?,
+        _ => Grouping::Direct,
+    })
+}
+
+/// The raw id or code of a visit for a visit-level dimension (`SKIP` when
+/// it has none).
+#[inline]
+fn visit_raw(dim: Dimension, d: &Day, v: usize) -> u32 {
+    let nonzero = |x: u32| if x == 0 { SKIP } else { x };
+    match dim {
+        Dimension::EntryPage => nonzero(d.v_entry[v]),
+        Dimension::ExitPage => nonzero(d.v_exit[v]),
+        Dimension::Channel => u32::from(d.v_channel[v]),
+        Dimension::Device => u32::from(d.v_device[v]),
+        Dimension::Language => u32::from(d.v_language[v]),
+        Dimension::Source => d.v_source[v],
+        Dimension::Referrer => nonzero(d.v_referrer[v]),
+        Dimension::UtmSource
+        | Dimension::UtmMedium
+        | Dimension::UtmCampaign
+        | Dimension::UtmContent
+        | Dimension::UtmTerm => nonzero(d.v_campaign[v]),
+        Dimension::Country | Dimension::Region => d.v_location[v],
+        Dimension::Browser | Dimension::BrowserVersion => d.v_browser[v],
+        Dimension::System | Dimension::SystemVersion => d.v_system[v],
+        Dimension::Page | Dimension::Event => unreachable!("hit-level"),
+    }
+}
+
+/// Group counts for a dimension over a range, plus the period's visitors.
+fn group_counts(
     conn: &Connection,
     site: &SiteRef,
     r: &Range,
+    preds: &[Pred],
     filters: &[Filter],
-    d: Dimension,
+    dim: Dimension,
+    g: &Grouping,
+) -> Result<(HashMap<u32, Counts>, f64)> {
+    let src = visitor_source(filters);
+    let vflag = vflag_of(src);
+    let dflag = dimension_flag(dim);
+    let mut groups: HashMap<u32, Counts> = HashMap::new();
+    let mut all = Agg::default();
+    scan(conn, site, r, preds, |d, sel| {
+        for (v, ok) in sel.visits.iter().enumerate() {
+            if !*ok {
+                continue;
+            }
+            add_visit(&mut all, d, v, vflag);
+            if dim.is_hit_level() {
+                continue;
+            }
+            let key = g.group(visit_raw(dim, d, v));
+            if key == SKIP {
+                continue;
+            }
+            let c = groups.entry(key).or_default();
+            c.visits += 1;
+            if d.v_flags[v] & dflag != 0 {
+                c.visitors += 1;
+            }
+            if matches!(dim, Dimension::EntryPage | Dimension::ExitPage) {
+                c.count += i64::from(d.v_pageviews[v]);
+            }
+        }
+        for (h, ok) in sel.hits.iter().enumerate() {
+            if !*ok {
+                continue;
+            }
+            add_hit(&mut all, d, h);
+            let kind = d.h_kind[h];
+            match dim {
+                Dimension::Page if kind == 0 => {
+                    let c = groups.entry(d.h_path[h]).or_default();
+                    c.count += 1;
+                    if d.h_flags[h] & HIT_FIRST_PAGE != 0 {
+                        c.visitors += 1;
+                    }
+                }
+                Dimension::Event if kind == 1 => {
+                    let c = groups.entry(d.h_event[h]).or_default();
+                    c.count += 1;
+                    if d.h_flags[h] & HIT_FIRST_EVENT != 0 {
+                        c.visitors += 1;
+                    }
+                }
+                Dimension::Page | Dimension::Event | Dimension::EntryPage | Dimension::ExitPage => {
+                }
+                _ if kind == 0 => {
+                    let key = g.group(visit_raw(dim, d, d.h_visit[h] as usize));
+                    if key != SKIP {
+                        groups.entry(key).or_default().count += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    })?;
+    Ok((groups, all.visitors(src) as f64))
+}
+
+/// Stored keys (and page titles) for groups.
+fn labels(
+    conn: &Connection,
+    site: &SiteRef,
+    dim: Dimension,
+    g: &Grouping,
+    keys: &[u32],
+) -> Result<HashMap<u32, (String, Option<String>)>> {
+    let mut out = HashMap::with_capacity(keys.len());
+    if let Grouping::Named { names, .. } = g {
+        for &k in keys {
+            if let Some(n) = names.get(k as usize) {
+                out.insert(k, (n.clone(), None));
+            }
+        }
+        return Ok(out);
+    }
+    let sql = match dim {
+        Dimension::Page | Dimension::EntryPage | Dimension::ExitPage => {
+            "SELECT id, path, title FROM paths WHERE site_id = ?1 AND id IN rarray(?2)"
+        }
+        Dimension::Event => {
+            "SELECT id, name, NULL FROM event_names WHERE site_id = ?1 AND id IN rarray(?2)"
+        }
+        Dimension::Source => {
+            "SELECT id, name, NULL FROM sources WHERE ?1 IS NOT NULL AND id IN rarray(?2)"
+        }
+        Dimension::Referrer => {
+            "SELECT id, url, NULL FROM referrers WHERE ?1 IS NOT NULL AND id IN rarray(?2)"
+        }
+        Dimension::BrowserVersion => {
+            "SELECT id, trim(name || ' ' || version), NULL FROM browsers WHERE ?1 IS NOT NULL AND id IN rarray(?2)"
+        }
+        Dimension::SystemVersion => {
+            "SELECT id, trim(name || ' ' || version), NULL FROM systems WHERE ?1 IS NOT NULL AND id IN rarray(?2)"
+        }
+        Dimension::Channel | Dimension::Device => {
+            for &k in keys {
+                out.insert(k, (k.to_string(), None));
+            }
+            return Ok(out);
+        }
+        Dimension::Language => {
+            for &k in keys {
+                out.insert(
+                    k,
+                    (segment::unpack_language(k as u16).unwrap_or_default(), None),
+                );
+            }
+            return Ok(out);
+        }
+        _ => unreachable!("named dimensions"),
+    };
+    let ids: Rc<Vec<Value>> = Rc::new(keys.iter().map(|k| Value::from(i64::from(*k))).collect());
+    let mut stmt = conn.prepare_cached(sql)?;
+    let mut rows = stmt.query(rusqlite::params![site.id, ids])?;
+    while let Some(r) = rows.next()? {
+        let id: u32 = r.get(0)?;
+        let title: Option<String> = r.get(2)?;
+        out.insert(id, (r.get(1)?, title.filter(|t| !t.is_empty())));
+    }
+    Ok(out)
+}
+
+/// Grouped rows for a dimension: sorted and paginated, or (with `keys`)
+/// just those keys. Also returns the number of values and the visitors.
+#[allow(clippy::too_many_arguments)]
+fn breakdown_rows(
+    conn: &Connection,
+    site: &SiteRef,
+    r: &Range,
+    preds: &[Pred],
+    filters: &[Filter],
+    dim: Dimension,
+    g: &Grouping,
     keys: Option<&[String]>,
     opts: &BreakdownOptions,
-) -> Result<(Vec<Row>, i64)> {
-    if d.is_hit_level() {
-        return group(conn, site, r, filters, d, Table::Hits, keys, opts);
-    }
-    // Visit-level: visitors and visits from visits; page views from hits,
-    // so they agree with the summary. Entry and exit pages exist only on
-    // visits, so their page views are the visits' page views.
-    let primary_visits =
-        opts.sort == Sort::Visitors || matches!(d, Dimension::EntryPage | Dimension::ExitPage);
-    if primary_visits {
-        let (mut rows, total) = group(conn, site, r, filters, d, Table::Visits, keys, opts)?;
-        if !matches!(d, Dimension::EntryPage | Dimension::ExitPage) {
-            let ks: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
-            let (pv, _) = group(conn, site, r, filters, d, Table::Hits, Some(&ks), opts)?;
-            let pv: HashMap<String, i64> = pv.into_iter().map(|(k, c, _)| (k, c.count)).collect();
-            for row in &mut rows {
-                row.1.count = pv.get(&row.0).copied().unwrap_or(0);
+) -> Result<(Vec<Row>, i64, f64)> {
+    let (groups, visitors) = group_counts(conn, site, r, preds, filters, dim, g)?;
+    let ids: Vec<u32> = groups.keys().copied().collect();
+    let names = labels(conn, site, dim, g, &ids)?;
+    let search = opts
+        .search
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase);
+    let mut rows: Vec<Row> = groups
+        .into_iter()
+        .filter_map(|(k, c)| {
+            let (key, title) = names.get(&k)?.clone();
+            if let Some(s) = &search
+                && !key.to_lowercase().contains(s.as_str())
+            {
+                return None;
             }
-        }
-        Ok((rows, total))
-    } else {
-        let (mut rows, total) = group(conn, site, r, filters, d, Table::Hits, keys, opts)?;
-        let ks: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
-        let (vs, _) = group(conn, site, r, filters, d, Table::Visits, Some(&ks), opts)?;
-        let vs: HashMap<String, Counts> = vs.into_iter().map(|(k, c, _)| (k, c)).collect();
-        for row in &mut rows {
-            if let Some(c) = vs.get(&row.0) {
-                row.1.visitors = c.visitors;
-                row.1.visits = c.visits;
+            if let Some(keys) = keys
+                && !keys.contains(&key)
+            {
+                return None;
             }
-        }
-        Ok((rows, total))
+            Some((key, c, title))
+        })
+        .collect();
+    let total = rows.len() as i64;
+    match opts.sort {
+        Sort::Visitors => rows.sort_by(|a, b| {
+            (b.1.visitors, b.1.visits, b.1.count)
+                .cmp(&(a.1.visitors, a.1.visits, a.1.count))
+                .then_with(|| a.0.cmp(&b.0))
+        }),
+        Sort::Pageviews => rows.sort_by(|a, b| {
+            (b.1.count, b.1.visitors)
+                .cmp(&(a.1.count, a.1.visitors))
+                .then_with(|| a.0.cmp(&b.0))
+        }),
     }
+    if keys.is_none() {
+        rows = rows
+            .into_iter()
+            .skip(opts.offset)
+            .take(opts.limit)
+            .collect();
+    }
+    Ok((rows, total, visitors))
 }
 
 pub fn breakdown(
@@ -946,12 +1068,17 @@ pub fn breakdown(
     if opts.limit == 0 || opts.limit > 1000 {
         return Err(StatsError::Invalid("limit must be 1–1000".into()));
     }
-    let (rows, total) = breakdown_counts(conn, site, &q.range, &q.filters, d, None, opts)?;
-    let all_visitors = summary_visitors(conn, site, &q.range, &q.filters)?;
+    let tx = snapshot(conn)?;
+    let conn = &*tx;
+    let preds = filter::resolve(conn, site.id, &q.filters)?;
+    let g = grouping(conn, d)?;
+    let (rows, total, all_visitors) =
+        breakdown_rows(conn, site, &q.range, &preds, &q.filters, d, &g, None, opts)?;
     let prev: Option<HashMap<String, Counts>> = match &q.compare {
         Some(c) => {
             let keys: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
-            let (p, _) = breakdown_counts(conn, site, c, &q.filters, d, Some(&keys), opts)?;
+            let (p, _, _) =
+                breakdown_rows(conn, site, c, &preds, &q.filters, d, &g, Some(&keys), opts)?;
             Some(p.into_iter().map(|(k, c, _)| (k, c)).collect())
         }
         None => None,
@@ -982,16 +1109,6 @@ pub fn breakdown(
         visitors: Some(all_visitors),
         items,
     })
-}
-
-fn summary_visitors(
-    conn: &Connection,
-    site: &SiteRef,
-    r: &Range,
-    filters: &[Filter],
-) -> Result<f64> {
-    let src = visitor_source(filters);
-    Ok(total(conn, site, r, filters, src)?.visitors(src) as f64)
 }
 
 // ---------------------------------------------------------------------------
@@ -1034,9 +1151,13 @@ pub fn trending(
         limit: 2000,
         ..Default::default()
     };
-    let (cur, _) = breakdown_counts(conn, site, &q.range, &q.filters, d, None, &opts)?;
-    let (prev, _) = breakdown_counts(conn, site, compare, &q.filters, d, None, &opts)?;
-    let total = summary_visitors(conn, site, &q.range, &q.filters)?;
+    let tx = snapshot(conn)?;
+    let conn = &*tx;
+    let preds = filter::resolve(conn, site.id, &q.filters)?;
+    let g = grouping(conn, d)?;
+    let (cur, _, total) =
+        breakdown_rows(conn, site, &q.range, &preds, &q.filters, d, &g, None, &opts)?;
+    let (prev, _, _) = breakdown_rows(conn, site, compare, &preds, &q.filters, d, &g, None, &opts)?;
     let min_visitors = ((total * 0.005).ceil() as i64).max(3);
     let mut map: HashMap<String, (i64, i64, Option<String>)> = HashMap::new();
     for (k, c, t) in cur {
@@ -1124,83 +1245,171 @@ pub struct Realtime {
 
 pub const LIVE_WINDOW: i64 = 5 * 60;
 
+/// A recent hit, from raw rows or a segment.
+struct Recent {
+    ts: i64,
+    kind: u8,
+    path: u32,
+    event: u32,
+    /// Distinct per visit: raw visit id, or a segment's (day, index).
+    visit: (i64, i64),
+    source: u32,
+    channel: u8,
+    location: u32,
+    device: u8,
+}
+
+/// Hits in `(from, to]`: raw rows plus any compacted day in the window.
+fn recent(conn: &Connection, site_id: i64, from: i64, to: i64) -> Result<Vec<Recent>> {
+    let mut out = Vec::new();
+    let mut stmt = conn.prepare_cached(
+        "SELECT h.ts, h.kind, h.path_id, coalesce(h.event_id, 0), h.visit_id, h.source_id, h.channel,
+                h.location_id, coalesce(v.device, h.device)
+         FROM hits h LEFT JOIN visits v ON v.id = h.visit_id
+         WHERE h.site_id = ? AND h.ts > ? AND h.ts <= ?",
+    )?;
+    let mut rows = stmt.query([site_id, from, to])?;
+    while let Some(r) = rows.next()? {
+        out.push(Recent {
+            ts: r.get(0)?,
+            kind: r.get(1)?,
+            path: r.get(2)?,
+            event: r.get(3)?,
+            visit: (i64::MIN, r.get(4)?),
+            source: r.get(5)?,
+            channel: r.get(6)?,
+            location: r.get(7)?,
+            device: r.get(8)?,
+        });
+    }
+    let seg_days: Vec<i64> = conn
+        .prepare_cached("SELECT day FROM segments WHERE site_id = ? AND day >= ? AND day <= ?")?
+        .query_map([site_id, from.div_euclid(DAY), to.div_euclid(DAY)], |r| {
+            r.get(0)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for day in seg_days {
+        // Only the segment: raw rows of the day were read above.
+        segment::for_each_segment_day(conn, site_id, day, |d| {
+            for h in 0..d.hits() {
+                if d.h_ts[h] > from && d.h_ts[h] <= to {
+                    let v = d.h_visit[h] as usize;
+                    out.push(Recent {
+                        ts: d.h_ts[h],
+                        kind: d.h_kind[h],
+                        path: d.h_path[h],
+                        event: d.h_event[h],
+                        visit: (day, v as i64),
+                        source: d.v_source[v],
+                        channel: d.v_channel[v],
+                        location: d.v_location[v],
+                        device: d.v_device[v],
+                    });
+                }
+            }
+        })?;
+    }
+    out.sort_by_key(|h| std::cmp::Reverse(h.ts));
+    Ok(out)
+}
+
 pub fn live_visitors(conn: &Connection, site_id: i64, now: i64) -> Result<i64> {
-    Ok(conn
-        .prepare_cached(
-            "SELECT count(DISTINCT visit_id) FROM hits WHERE site_id = ? AND ts > ? AND ts <= ?",
-        )?
-        .query_row([site_id, now - LIVE_WINDOW, now], |r| r.get(0))?)
+    let tx = snapshot(conn)?;
+    let hits = recent(&tx, site_id, now - LIVE_WINDOW, now)?;
+    let visits: std::collections::HashSet<(i64, i64)> = hits.iter().map(|h| h.visit).collect();
+    Ok(visits.len() as i64)
 }
 
 /// Live numbers. `feed` limits the recent-activity list (0 for none).
 pub fn realtime(conn: &Connection, site_id: i64, now: i64, feed: usize) -> Result<Realtime> {
-    let live = live_visitors(conn, site_id, now)?;
+    let tx = snapshot(conn)?;
+    let conn = &*tx;
     let current_minute = now.div_euclid(60);
+    let window_start = (current_minute - 29) * 60 - 1;
+    let hits = recent(conn, site_id, window_start.min(now - LIVE_WINDOW), now)?;
+    let live: std::collections::HashSet<(i64, i64)> = hits
+        .iter()
+        .filter(|h| h.ts > now - LIVE_WINDOW)
+        .map(|h| h.visit)
+        .collect();
     let mut per_minute = vec![0i64; 30];
-    let mut stmt = conn.prepare_cached(
-        "SELECT ts / 60, count(*) FROM hits WHERE site_id = ? AND kind = 0 AND ts >= ? AND ts <= ? GROUP BY 1",
-    )?;
-    let mut rows = stmt.query([site_id, (current_minute - 29) * 60, now])?;
-    while let Some(row) = rows.next()? {
-        let m: i64 = row.get(0)?;
-        let i = m - (current_minute - 29);
+    for h in hits.iter().filter(|h| h.kind == 0) {
+        let i = h.ts.div_euclid(60) - (current_minute - 29);
         if (0..30).contains(&i) {
-            per_minute[i as usize] = row.get(1)?;
+            per_minute[i as usize] += 1;
         }
     }
     let feed = if feed == 0 {
         None
     } else {
-        let mut stmt = conn.prepare_cached(
-            "SELECT h.kind, p.path, e.name, s.name, h.channel, l.country, h.device, h.ts
-             FROM hits h JOIN paths p ON p.id = h.path_id LEFT JOIN event_names e ON e.id = h.event_id
-             JOIN sources s ON s.id = h.source_id JOIN locations l ON l.id = h.location_id
-             WHERE h.site_id = ? AND h.ts > ? AND h.ts <= ?
-             ORDER BY h.ts DESC, h.id DESC LIMIT ?",
-        )?;
+        let items: Vec<&Recent> = hits
+            .iter()
+            .filter(|h| h.ts > now - 30 * 60)
+            .take(feed)
+            .collect();
+        let name = |sql: &str, id: u32| -> Result<String> {
+            Ok(conn
+                .prepare_cached(sql)?
+                .query_row([id], |r| r.get::<_, String>(0))
+                .optional()?
+                .unwrap_or_default())
+        };
         let devices = filter::device_names();
-        let items = stmt
-            .query_map(
-                rusqlite::params![site_id, now - 30 * 60, now, feed as i64],
-                |r| {
-                    let kind: i64 = r.get(0)?;
-                    let channel: i64 = r.get(4)?;
-                    let device: i64 = r.get(6)?;
-                    let country: String = r.get(5)?;
-                    Ok(FeedItem {
-                        kind: if kind == 1 { "event" } else { "pageview" },
-                        path: r.get(1)?,
-                        event: r.get(2)?,
-                        source: r.get(3)?,
-                        channel: Channel::from_code(channel as u8).map_or("direct", |c| c.as_str()),
-                        country: (!country.is_empty()).then_some(country),
-                        device: devices
-                            .iter()
-                            .find(|(c, _)| i64::from(*c) == device)
-                            .map_or("unknown", |(_, n)| n),
-                        seconds_ago: now - r.get::<_, i64>(7)?,
-                    })
+        let mut out = Vec::with_capacity(items.len());
+        for h in items {
+            let country = name("SELECT country FROM locations WHERE id = ?", h.location)?;
+            out.push(FeedItem {
+                kind: if h.kind == 1 { "event" } else { "pageview" },
+                path: name("SELECT path FROM paths WHERE id = ?", h.path)?,
+                event: if h.kind == 1 {
+                    Some(name("SELECT name FROM event_names WHERE id = ?", h.event)?)
+                } else {
+                    None
                 },
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Some(items)
+                source: name("SELECT name FROM sources WHERE id = ?", h.source)?,
+                channel: Channel::from_code(h.channel).map_or("direct", |c| c.as_str()),
+                country: (!country.is_empty()).then_some(country),
+                device: devices
+                    .iter()
+                    .find(|(c, _)| *c == h.device)
+                    .map_or("unknown", |(_, n)| n),
+                seconds_ago: now - h.ts,
+            });
+        }
+        Some(out)
     };
     Ok(Realtime {
-        live_visitors: live,
+        live_visitors: live.len() as i64,
         pageviews_per_minute: per_minute,
         feed,
     })
 }
 
-/// First and last hit timestamps of a site.
+/// First and last hit timestamps of a site (raw rows and segments).
 pub fn data_bounds(conn: &Connection, site_id: i64) -> Result<Option<(i64, i64)>> {
-    Ok(conn
+    let tx = snapshot(conn)?;
+    let conn = &*tx;
+    let raw: (Option<i64>, Option<i64>) = conn
         .prepare_cached("SELECT min(ts), max(ts) FROM hits WHERE site_id = ?")?
-        .query_row([site_id], |r| {
-            Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))
-        })
-        .optional()?
-        .and_then(|(a, b)| Some((a?, b?))))
+        .query_row([site_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let days: (Option<i64>, Option<i64>) = conn
+        .prepare_cached("SELECT min(day), max(day) FROM segments WHERE site_id = ?")?
+        .query_row([site_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let mut first = raw.0;
+    let mut last = raw.1;
+    if let (Some(a), Some(b)) = days {
+        segment::for_each_segment_day(conn, site_id, a, |d| {
+            if let Some(t) = d.h_ts.first() {
+                first = Some(first.map_or(*t, |f| f.min(*t)));
+            }
+        })?;
+        segment::for_each_segment_day(conn, site_id, b, |d| {
+            if let Some(t) = d.h_ts.last() {
+                last = Some(last.map_or(*t, |l| l.max(*t)));
+            }
+        })?;
+    }
+    Ok(first.zip(last))
 }
 
 /// The first local date with data, for the `all` period.

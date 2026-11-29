@@ -22,6 +22,7 @@
 use std::fmt;
 
 use rusqlite::types::Value;
+use rusqlite::{Connection, params_from_iter};
 
 use crate::classify::Channel;
 use crate::model::Device;
@@ -246,18 +247,11 @@ impl fmt::Display for Filter {
     }
 }
 
-/// The rows a query reads: hits (`h`) or visits (`v`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Table {
-    Hits,
-    Visits,
-}
-
 /// A WHERE fragment with its positional parameters.
 #[derive(Debug, Clone, Default)]
-pub struct Sql {
-    pub text: String,
-    pub params: Vec<Value>,
+struct Sql {
+    text: String,
+    params: Vec<Value>,
 }
 
 impl Sql {
@@ -268,24 +262,7 @@ impl Sql {
         self.text.push('?');
         self.params.push(v.into());
     }
-    fn append(&mut self, other: Sql) {
-        self.text.push_str(&other.text);
-        self.params.extend(other.params);
-    }
 }
-
-/// Context for compiling filters: the site and the time window of the
-/// visits being considered.
-#[derive(Debug, Clone, Copy)]
-pub struct Scope {
-    pub site_id: i64,
-    pub start: i64,
-    pub end: i64,
-}
-
-/// Visits can't span a UTC day (the salt rotates), so their hits fall
-/// within a day of the visit's start.
-const VISIT_SPAN: i64 = 86_400;
 
 fn escape_glob(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -311,8 +288,8 @@ fn escape_like(s: &str) -> String {
     out
 }
 
-/// A predicate on a text expression for one op and value list (positive
-/// form; `IsNot` is handled by the caller).
+/// A predicate on a text expression for the filter's values (positive
+/// form; negation is applied when evaluating).
 fn text_match(expr: &str, f: &Filter, case_insensitive: bool) -> Sql {
     let mut s = Sql::default();
     s.push("(");
@@ -378,261 +355,172 @@ pub fn device_names() -> Vec<(u8, &'static str)> {
     .collect()
 }
 
-/// `column IN (…)` for a code list.
-fn code_list(col: &str, list: &[u8]) -> Sql {
-    let mut s = Sql::default();
-    if list.is_empty() {
-        s.push("0");
-    } else {
-        let items: Vec<String> = list.iter().map(|c| c.to_string()).collect();
-        s.push(&format!("{col} IN ({})", items.join(",")));
-    }
-    s
+/// A set of dictionary ids (or codes) as a bitset.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IdSet {
+    words: Vec<u64>,
 }
 
-/// The positive predicate "this row's `dim` matches" for a column of table
-/// alias `a` holding the dimension's id or code.
-fn column_match(a: &str, f: &Filter, scope: &Scope) -> Sql {
-    let mut s = Sql::default();
-    let sub = |s: &mut Sql, col: &str, select: &str, expr: &str, ci: bool| {
-        s.push(&format!("{a}.{col} IN ({select} WHERE "));
-        s.append(text_match(expr, f, ci));
-        s.push(")");
-    };
-    let per_site = |s: &mut Sql, col: &str, table: &str, expr: &str| {
-        s.push(&format!(
-            "{a}.{col} IN (SELECT id FROM {table} WHERE site_id = "
-        ));
-        s.param(scope.site_id);
-        s.push(" AND ");
-        s.append(text_match(expr, f, false));
-        s.push(")");
-    };
-    match f.dim {
-        Dimension::Page => per_site(&mut s, "path_id", "paths", "path"),
-        Dimension::EntryPage => per_site(&mut s, "entry_path_id", "paths", "path"),
-        Dimension::ExitPage => per_site(&mut s, "exit_path_id", "paths", "path"),
-        Dimension::Event => per_site(&mut s, "event_id", "event_names", "name"),
-        Dimension::Source => sub(&mut s, "source_id", "SELECT id FROM sources", "name", false),
-        Dimension::Referrer => sub(
-            &mut s,
-            "referrer_id",
-            "SELECT id FROM referrers",
-            "url",
-            false,
-        ),
-        Dimension::UtmSource => sub(
-            &mut s,
-            "campaign_id",
-            "SELECT id FROM campaigns",
-            "source",
-            false,
-        ),
-        Dimension::UtmMedium => sub(
-            &mut s,
-            "campaign_id",
-            "SELECT id FROM campaigns",
-            "medium",
-            false,
-        ),
-        Dimension::UtmCampaign => sub(
-            &mut s,
-            "campaign_id",
-            "SELECT id FROM campaigns",
-            "campaign",
-            false,
-        ),
-        Dimension::UtmContent => sub(
-            &mut s,
-            "campaign_id",
-            "SELECT id FROM campaigns",
-            "content",
-            false,
-        ),
-        Dimension::UtmTerm => sub(
-            &mut s,
-            "campaign_id",
-            "SELECT id FROM campaigns",
-            "term",
-            false,
-        ),
-        Dimension::Country => sub(
-            &mut s,
-            "location_id",
-            "SELECT id FROM locations",
-            "country",
-            true,
-        ),
-        Dimension::Region => sub(
-            &mut s,
-            "location_id",
-            "SELECT id FROM locations",
-            "region",
-            true,
-        ),
-        Dimension::Browser => sub(
-            &mut s,
-            "browser_id",
-            "SELECT id FROM browsers",
-            "name",
-            false,
-        ),
-        Dimension::BrowserVersion => sub(
-            &mut s,
-            "browser_id",
-            "SELECT id FROM browsers",
-            "trim(name || ' ' || version)",
-            false,
-        ),
-        Dimension::System => sub(&mut s, "system_id", "SELECT id FROM systems", "name", false),
-        Dimension::SystemVersion => sub(
-            &mut s,
-            "system_id",
-            "SELECT id FROM systems",
-            "trim(name || ' ' || version)",
-            false,
-        ),
-        Dimension::Language => s.append(text_match(&format!("{a}.language"), f, true)),
-        Dimension::Channel => s.append(code_list(
-            &format!("{a}.channel"),
-            &codes(f, &channel_names()),
-        )),
-        Dimension::Device => s.append(code_list(
-            &format!("{a}.device"),
-            &codes(f, &device_names()),
-        )),
-    }
-    s
-}
-
-/// The nullable column a dimension is stored in, for `is_not` (rows with
-/// no value don't match the value, so they're kept).
-fn nullable_column(dim: Dimension) -> Option<&'static str> {
-    match dim {
-        Dimension::Referrer
-        | Dimension::UtmSource
-        | Dimension::UtmMedium
-        | Dimension::UtmCampaign
-        | Dimension::UtmContent
-        | Dimension::UtmTerm => Some(if dim == Dimension::Referrer {
-            "referrer_id"
-        } else {
-            "campaign_id"
-        }),
-        Dimension::Language => Some("language"),
-        Dimension::Event => Some("event_id"),
-        Dimension::EntryPage => Some("entry_path_id"),
-        Dimension::ExitPage => Some("exit_path_id"),
-        _ => None,
-    }
-}
-
-/// "The visit includes a hit matching `f`", for visits aliased `v` (or a
-/// hit's visit via `h.visit_id`).
-fn visit_includes(visit_col: &str, f: &Filter, scope: &Scope) -> Sql {
-    let mut s = Sql::default();
-    s.push(&format!(
-        "{visit_col} IN (SELECT x.visit_id FROM hits x WHERE x.site_id = "
-    ));
-    s.param(scope.site_id);
-    s.push(" AND x.ts >= ");
-    s.param(scope.start);
-    s.push(" AND x.ts < ");
-    s.param(scope.end + VISIT_SPAN);
-    s.push(" AND ");
-    s.append(column_match("x", f, scope));
-    s.push(")");
-    s
-}
-
-/// "The hit's visit matches `f`" for entry and exit pages, which only
-/// visits have.
-fn hit_visit_matches(f: &Filter, scope: &Scope) -> Sql {
-    let mut s = Sql::default();
-    s.push("h.visit_id IN (SELECT y.id FROM visits y WHERE y.site_id = ");
-    s.param(scope.site_id);
-    s.push(" AND y.start_ts >= ");
-    s.param(scope.start - VISIT_SPAN);
-    s.push(" AND y.start_ts < ");
-    s.param(scope.end);
-    s.push(" AND ");
-    s.append(column_match(
-        "y",
-        &Filter {
-            op: positive(f.op),
-            ..f.clone()
-        },
-        scope,
-    ));
-    s.push(")");
-    s
-}
-
-fn positive(op: Op) -> Op {
-    if op == Op::IsNot { Op::Is } else { op }
-}
-
-/// Compile one filter into a predicate on `table`.
-pub fn compile(table: Table, f: &Filter, scope: &Scope) -> Sql {
-    let pos = Filter {
-        op: positive(f.op),
-        ..f.clone()
-    };
-    let negate = f.op == Op::IsNot;
-    let (alias, mut pred) = match (table, f.dim) {
-        (Table::Visits, Dimension::Page | Dimension::Event) => {
-            ("v", visit_includes("v.id", &pos, scope))
+impl IdSet {
+    pub fn insert(&mut self, id: u32) {
+        let w = (id / 64) as usize;
+        if w >= self.words.len() {
+            self.words.resize(w + 1, 0);
         }
-        (Table::Hits, Dimension::EntryPage | Dimension::ExitPage) => {
-            ("h", hit_visit_matches(&pos, scope))
-        }
-        (Table::Hits, Dimension::Event) => {
-            // Events match by name; page views by their visit.
-            let mut s = Sql::default();
-            s.push("(CASE h.kind WHEN 1 THEN ");
-            s.append(column_match("h", &pos, scope));
-            s.push(" ELSE ");
-            s.append(visit_includes("h.visit_id", &pos, scope));
-            s.push(" END)");
-            ("h", s)
-        }
-        (Table::Hits, _) => ("h", column_match("h", &pos, scope)),
-        (Table::Visits, _) => ("v", column_match("v", &pos, scope)),
-    };
-    if negate {
-        let mut s = Sql::default();
-        let direct_column = !matches!(
-            (table, f.dim),
-            (Table::Visits, Dimension::Page | Dimension::Event)
-                | (
-                    Table::Hits,
-                    Dimension::EntryPage | Dimension::ExitPage | Dimension::Event
-                )
-        );
-        match nullable_column(f.dim).filter(|_| direct_column) {
-            Some(col) => {
-                s.push(&format!("({alias}.{col} IS NULL OR NOT "));
-                s.append(pred);
-                s.push(")");
-            }
-            None => {
-                s.push("NOT ");
-                s.append(pred);
-            }
-        }
-        pred = s;
+        self.words[w] |= 1 << (id % 64);
     }
-    pred
+
+    #[inline]
+    pub fn contains(&self, id: u32) -> bool {
+        self.words
+            .get((id / 64) as usize)
+            .is_some_and(|w| w & (1 << (id % 64)) != 0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.words.iter().all(|w| *w == 0)
+    }
 }
 
-/// AND of all filters, prefixed with " AND " (empty if none).
-pub fn compile_all(table: Table, filters: &[Filter], scope: &Scope) -> Sql {
-    let mut s = Sql::default();
-    for f in filters {
-        s.push(" AND ");
-        s.append(compile(table, f, scope));
+impl FromIterator<u32> for IdSet {
+    fn from_iter<I: IntoIterator<Item = u32>>(iter: I) -> Self {
+        let mut s = IdSet::default();
+        for id in iter {
+            s.insert(id);
+        }
+        s
     }
-    s
+}
+
+/// Which column of a day a resolved filter tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    /// Hit path (page).
+    Path,
+    /// Hit event name.
+    Event,
+    Entry,
+    Exit,
+    Channel,
+    Source,
+    Referrer,
+    Campaign,
+    Location,
+    Browser,
+    System,
+    Device,
+    Language,
+}
+
+/// A filter resolved to the ids or codes it matches.
+#[derive(Debug, Clone)]
+pub struct Pred {
+    pub dim: Dimension,
+    pub field: Field,
+    pub negate: bool,
+    pub set: IdSet,
+}
+
+fn ids(conn: &Connection, sql: &str, params: Vec<Value>) -> rusqlite::Result<IdSet> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params_from_iter(params), |r| r.get::<_, u32>(0))?;
+    rows.collect()
+}
+
+/// Resolve filters against the site's dictionaries.
+pub fn resolve(conn: &Connection, site_id: i64, filters: &[Filter]) -> rusqlite::Result<Vec<Pred>> {
+    filters
+        .iter()
+        .map(|f| {
+            let dict =
+                |table: &str, expr: &str, per_site: bool, ci: bool| -> rusqlite::Result<IdSet> {
+                    let m = text_match(expr, f, ci);
+                    let mut params = Vec::new();
+                    let site = if per_site {
+                        params.push(Value::from(site_id));
+                        "site_id = ? AND "
+                    } else {
+                        ""
+                    };
+                    params.extend(m.params);
+                    ids(
+                        conn,
+                        &format!("SELECT id FROM {table} WHERE {site}{}", m.text),
+                        params,
+                    )
+                };
+            let (field, set) = match f.dim {
+                Dimension::Page => (Field::Path, dict("paths", "path", true, false)?),
+                Dimension::EntryPage => (Field::Entry, dict("paths", "path", true, false)?),
+                Dimension::ExitPage => (Field::Exit, dict("paths", "path", true, false)?),
+                Dimension::Event => (Field::Event, dict("event_names", "name", true, false)?),
+                Dimension::Source => (Field::Source, dict("sources", "name", false, false)?),
+                Dimension::Referrer => (Field::Referrer, dict("referrers", "url", false, false)?),
+                Dimension::UtmSource => {
+                    (Field::Campaign, dict("campaigns", "source", false, false)?)
+                }
+                Dimension::UtmMedium => {
+                    (Field::Campaign, dict("campaigns", "medium", false, false)?)
+                }
+                Dimension::UtmCampaign => (
+                    Field::Campaign,
+                    dict("campaigns", "campaign", false, false)?,
+                ),
+                Dimension::UtmContent => {
+                    (Field::Campaign, dict("campaigns", "content", false, false)?)
+                }
+                Dimension::UtmTerm => (Field::Campaign, dict("campaigns", "term", false, false)?),
+                Dimension::Country => (Field::Location, dict("locations", "country", false, true)?),
+                Dimension::Region => (Field::Location, dict("locations", "region", false, true)?),
+                Dimension::Browser => (Field::Browser, dict("browsers", "name", false, false)?),
+                Dimension::BrowserVersion => (
+                    Field::Browser,
+                    dict("browsers", "trim(name || ' ' || version)", false, false)?,
+                ),
+                Dimension::System => (Field::System, dict("systems", "name", false, false)?),
+                Dimension::SystemVersion => (
+                    Field::System,
+                    dict("systems", "trim(name || ' ' || version)", false, false)?,
+                ),
+                Dimension::Channel => (
+                    Field::Channel,
+                    codes(f, &channel_names())
+                        .into_iter()
+                        .map(u32::from)
+                        .collect(),
+                ),
+                Dimension::Device => (
+                    Field::Device,
+                    codes(f, &device_names())
+                        .into_iter()
+                        .map(u32::from)
+                        .collect(),
+                ),
+                Dimension::Language => {
+                    let mut set = IdSet::default();
+                    for a in b'a'..=b'z' {
+                        for b in b'a'..=b'z' {
+                            let code = String::from_utf8(vec![a, b]).unwrap();
+                            let hit = f.values.iter().any(|v| match f.op {
+                                Op::Contains => code.contains(&v.to_ascii_lowercase()),
+                                _ => code.eq_ignore_ascii_case(v),
+                            });
+                            if hit {
+                                set.insert(u32::from(crate::segment::pack_language(Some(&code))));
+                            }
+                        }
+                    }
+                    (Field::Language, set)
+                }
+            };
+            Ok(Pred {
+                dim: f.dim,
+                field,
+                negate: f.op == Op::IsNot,
+                set,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

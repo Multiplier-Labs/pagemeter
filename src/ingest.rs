@@ -597,6 +597,9 @@ pub fn apply_retention(
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+        // Whole UTC days before the cutoff.
+        let day = cutoff.div_euclid(crate::segment::DAY);
+        deleted += crate::segment::delete_before(conn, site.id, day)? as u64;
     }
     if deleted > 0 {
         conn.execute_batch("PRAGMA incremental_vacuum(2000);")?;
