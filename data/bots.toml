@@ -1,0 +1,342 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Bot signatures for SPEC §4.7. Compiled independently for Pagemeter from the
+# public documentation of each crawler operator, the user-agent conventions of
+# common HTTP libraries and tools, and general knowledge (see CONTRIBUTING.md,
+# clean-room rule). No other analytics product's list was consulted.
+#
+# Matching rules (see src/bots.rs):
+# - The user agent is trimmed and lower-cased before matching.
+# - `exact`: the whole user agent equals one of these values.
+# - `patterns` in every group: the user agent contains the value as a
+#   substring. Patterns are lower case and at least two characters long.
+# - `exceptions`: substrings that are removed from the user agent before the
+#   patterns are checked, because they belong to real browsers or devices and
+#   would otherwise trip a generic pattern.
+# An empty or whitespace-only user agent is always a bot.
+
+# Values that real browsers never send as their whole user agent: placeholder
+# strings and the bare default agents of some runtimes (Ruby's net/http sends
+# "Ruby", Node's built-in fetch sends "node").
+exact = [
+    "-",
+    "mozilla",
+    "mozilla/4.0",
+    "mozilla/5.0",
+    "node",
+    "null",
+    "python",
+    "ruby",
+    "test",
+    "undefined",
+    "unknown",
+    "user-agent",
+]
+
+# Real devices whose model names contain a generic bot token.
+# CUBOT is an Android phone brand; its model names appear in the device part
+# of Android user agents (e.g. "CUBOT_X30").
+exceptions = [
+    "cubot",
+]
+
+# Generic tokens. Crawler operators conventionally name their agents
+# "<name>bot", "<name>crawler" or "<name>spider", as recommended by the
+# robots exclusion protocol practice (RFC 9309 §2.2.1 names the product token
+# that crawlers send), and most include a contact URL ("+https://...") in the
+# user agent, which browsers never do.
+[[group]]
+name = "generic"
+patterns = [
+    "bot",
+    "crawl",
+    "spider",
+    "scraper",
+    "fetcher",
+    "archiver",
+    "headless",
+    "http://",
+    "https://",
+]
+
+# Search engine crawlers.
+# Sources: Google Search Central, "Overview of Google crawlers and fetchers";
+# Bing Webmaster Guidelines, "Which crawlers does Bing use?"; Yandex Webmaster
+# help, "Yandex robots"; Baidu Webmaster "Baiduspider"; DuckDuckGo help,
+# "DuckDuckBot"; Apple support, "About Applebot"; Seznam, Naver, Petal Search,
+# Qwant, Coc Coc, Mojeek and Yahoo webmaster help pages. (Sogou's crawlers
+# all carry "spider" and are matched by the generic group; the token
+# "sogou" alone would also match the SogouMobileBrowser.)
+[[group]]
+name = "search"
+patterns = [
+    "googlebot",
+    "googleother",
+    "google-inspectiontool",
+    "google-extended",
+    "google-safety",
+    "storebot-google",
+    "adsbot-google",
+    "mediapartners-google",
+    "apis-google",
+    "feedfetcher-google",
+    "duplexweb-google",
+    "google-read-aloud",
+    "google favicon",
+    "google web preview",
+    "google-site-verification",
+    "bingbot",
+    "bingpreview",
+    "adidxbot",
+    "msnbot",
+    "microsoftpreview",
+    "yandex.com/bots",
+    "yandexbot",
+    "baiduspider",
+    "duckduckbot",
+    "duckassistbot",
+    "applebot",
+    "slurp",
+    "seznambot",
+    "yeti/",
+    "petalbot",
+    "qwantify",
+    "qwantbot",
+    "coccocbot",
+    "mojeekbot",
+    "exabot",
+]
+
+# AI crawlers and AI assistants fetching pages on a user's behalf (these
+# fetch HTML server-side and never run the tracker, so any hit is not a page
+# view).
+# Sources: OpenAI, "Overview of OpenAI crawlers"; Anthropic support, "Does
+# Anthropic crawl data from the web"; Perplexity docs, "Perplexity crawlers";
+# Common Crawl, "CCBot"; Amazon developer docs, "Amazonbot"; Meta developers,
+# "Meta web crawlers"; ByteDance "Bytespider" robots documentation; Cohere,
+# Mistral, Diffbot, You.com and Google "Google-CloudVertexBot" docs.
+[[group]]
+name = "ai"
+patterns = [
+    "gptbot",
+    "chatgpt-user",
+    "oai-searchbot",
+    "claudebot",
+    "claude-user",
+    "claude-searchbot",
+    "claude-web",
+    "anthropic-ai",
+    "perplexitybot",
+    "perplexity-user",
+    "ccbot",
+    "bytespider",
+    "amazonbot",
+    "meta-externalagent",
+    "meta-externalfetcher",
+    "facebookbot",
+    "cohere-ai",
+    "mistralai-user",
+    "diffbot",
+    "youbot",
+    "google-cloudvertexbot",
+    "timpibot",
+    "imagesiftbot",
+    "omgili",
+]
+
+# SEO, marketing and link-index crawlers.
+# Sources: the bot documentation pages of Ahrefs, Semrush, Majestic (MJ12bot),
+# Moz (rogerbot, DotBot), Screaming Frog, Serpstat, DataForSEO, Babbar
+# (Barkrowler), Sistrix and BLEXBot.
+[[group]]
+name = "seo"
+patterns = [
+    "ahrefsbot",
+    "ahrefssiteaudit",
+    "semrushbot",
+    "siteauditbot",
+    "mj12bot",
+    "dotbot",
+    "rogerbot",
+    "screaming frog",
+    "serpstatbot",
+    "dataforseobot",
+    "barkrowler",
+    "sistrix",
+    "blexbot",
+    "linkdexbot",
+    "megaindex",
+    "seokicks",
+]
+
+# Link-preview fetchers of chat apps and social networks. Only the fetcher
+# tokens are listed, not the in-app browser tokens (FBAN, LinkedInApp,
+# Telegram-Android, ...), because in-app browsers are real visitors.
+# Sources: Slack API docs, "Unfurling links"; X developer docs, "Cards
+# troubleshooting" (Twitterbot); Meta for Developers, "The Facebook Crawler"
+# (facebookexternalhit, facebookcatalog); Discord developer docs (Discordbot);
+# WhatsApp Business FAQ on link previews; Telegram Bot API FAQ
+# (TelegramBot); LinkedIn Post Inspector docs (LinkedInBot); Microsoft
+# Teams/Skype link-preview docs (SkypeUriPreview); Pinterest help
+# ("Pinterestbot"); Reddit, Embedly, Iframely, Flipboard, Bitly,
+# Mastodon (documentation of link-preview fetching from instances), Bluesky
+# (Cardyb), VK and KakaoTalk developer docs.
+[[group]]
+name = "previews"
+patterns = [
+    "slackbot",
+    "slack-imgproxy",
+    "twitterbot",
+    "facebookexternalhit",
+    "facebookcatalog",
+    "discordbot",
+    "whatsapp/",
+    "telegrambot",
+    "linkedinbot",
+    "skypeuripreview",
+    "pinterestbot",
+    "redditbot",
+    "embedly",
+    "iframely",
+    "flipboardproxy",
+    "bitlybot",
+    "mastodon/",
+    "pleroma",
+    "misskey",
+    "cardyb",
+    "vkshare",
+    "kakaotalk-scrap",
+    "google-pagerenderer",
+]
+
+# Uptime monitoring and synthetic checks.
+# Sources: the documentation of UptimeRobot, Pingdom, StatusCake, Site24x7,
+# New Relic synthetics, Datadog synthetic tests, Checkly, Better Stack,
+# Freshping, Uptime Kuma, HetrixTools, NodePing, updown.io, Gatus and
+# Uptrends, each of which documents the user agent of its probes.
+[[group]]
+name = "monitoring"
+patterns = [
+    "uptime",
+    "pingdom",
+    "statuscake",
+    "site24x7",
+    "newrelicpinger",
+    "newrelicsynthetics",
+    "datadogsynthetics",
+    "datadog/synthetics",
+    "checkly",
+    "betterstack",
+    "better stack",
+    "freshping",
+    "hetrixtools",
+    "nodeping",
+    "updown.io",
+    "gatus",
+    "uptrends",
+    "monitoring",
+    "zabbix",
+    "nagios",
+]
+
+# Performance audits and headless or automated browsers.
+# Sources: Chrome for Developers, "Lighthouse" and "Chrome Headless mode"
+# (HeadlessChrome token); WebPageTest docs (PTST); GTmetrix and PageSpeed
+# Insights docs; Puppeteer, Playwright, Selenium, Cypress, PhantomJS,
+# SlimerJS, HtmlUnit, jsdom and Prerender project documentation.
+[[group]]
+name = "automation"
+patterns = [
+    "lighthouse",
+    "ptst/",
+    "gtmetrix",
+    "page speed",
+    "pagespeed",
+    "speedcurve",
+    "phantomjs",
+    "slimerjs",
+    "puppeteer",
+    "playwright",
+    "selenium",
+    "webdriver",
+    "cypress/",
+    "htmlunit",
+    "jsdom",
+    "zombie.js",
+    "prerender",
+    "rendertron",
+    "splash",
+]
+
+# HTTP client libraries, command-line tools, feed readers and scanners.
+# Sources: the default User-Agent header documented by each project: curl,
+# GNU Wget, Python requests/urllib/httpx/aiohttp, Go net/http
+# ("Go-http-client"), OkHttp, Java's HttpURLConnection ("Java/"), Apache
+# HttpClient, libwww-perl, axios, node-fetch, undici, got, Postman, Insomnia,
+# HTTPie, Guzzle, Faraday, rest-client, http.rb, reqwest, hyper, Dart,
+# Deno, Bun, Scrapy, Colly, Mechanize, PowerShell, AWS SDK (Boto), Apache
+# Nutch, Heritrix, HTTrack, WordPress pingbacks, and the security scanners
+# Nmap, masscan, ZGrab, Nuclei, Nessus, Qualys, Censys and Palo Alto Expanse.
+[[group]]
+name = "libraries"
+patterns = [
+    "curl/",
+    "libcurl",
+    "wget/",
+    "python-requests",
+    "python-urllib",
+    "python-httpx",
+    "python/",
+    "aiohttp",
+    "httpx",
+    "go-http-client",
+    "okhttp",
+    "java/",
+    "apache-httpclient",
+    "jakarta commons",
+    "libwww-perl",
+    "lwp::",
+    "axios/",
+    "node-fetch",
+    "undici",
+    "got (",
+    "postmanruntime",
+    "insomnia/",
+    "httpie",
+    "guzzlehttp",
+    "faraday",
+    "rest-client",
+    "http.rb",
+    "reqwest",
+    "hyper/",
+    "dart:io",
+    "dart/",
+    "deno/",
+    "bun/",
+    "scrapy",
+    "colly",
+    "mechanize",
+    "windowspowershell",
+    "winhttp",
+    "boto3",
+    "botocore",
+    "aws-sdk",
+    "nutch",
+    "heritrix",
+    "httrack",
+    "wordpress/",
+    "feedly",
+    "feedburner",
+    "newsblur",
+    "inoreader",
+    "nmap",
+    "masscan",
+    "zgrab",
+    "nuclei",
+    "nessus",
+    "qualys",
+    "censys",
+    "expanse",
+    "php/",
+    "perl/",
+]
