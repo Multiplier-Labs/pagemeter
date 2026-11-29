@@ -136,6 +136,18 @@ jobs:
           path: artifacts
       - name: Add the installer
         run: install -m 0755 scripts/install.sh artifacts/install.sh
+      # Copies without the version in the name, so that
+      # releases/latest/download/pagemeter-linux-<arch>.tar.gz always
+      # resolves to the newest release (the website links to these).
+      - name: Version-less copies
+        run: |
+          cd artifacts
+          for f in pagemeter-*-linux-*.tar.gz; do
+            plain="pagemeter-linux-${f##*-linux-}"
+            cp "$f" "$plain"
+            sha256sum "$plain" > "$plain.sha256"
+          done
+          ls -l
       - name: Release notes from the changelog
         run: |
           version="${GITHUB_REF_NAME#v}"

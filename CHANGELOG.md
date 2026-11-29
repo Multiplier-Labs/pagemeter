@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Releases also carry the binaries under version-less names
+  (`pagemeter-linux-x86_64.tar.gz`, `pagemeter-linux-aarch64.tar.gz`, each
+  with a `.sha256`), so `releases/latest/download/…` links always get the
+  newest release.
+
 ## [0.2.2] - 2026-11-29
 
 ### Added
