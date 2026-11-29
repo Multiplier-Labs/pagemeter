@@ -10,7 +10,7 @@
 //! the caller to re-hash on the next successful sign-in.
 
 use std::collections::HashSet;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 
@@ -110,28 +110,76 @@ fn hasher() -> Argon2<'static> {
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params())
 }
 
+/// Argon2 runs on this many dedicated threads, so at most this many 19 MiB
+/// computations run at once. Without a bound, a burst of sign-in attempts
+/// (allowed by the per-IP rate limit, or from many IPs) runs one per
+/// blocking thread, and the allocator keeps each thread's 19 MiB: enough to
+/// exhaust the memory of a small VPS.
+pub const HASH_THREADS: usize = 2;
+
+type Job = Box<dyn FnOnce() + Send>;
+
+/// Run `f` on one of the [`HASH_THREADS`] hashing threads and wait for it.
+/// Callers are on blocking threads, so waiting here is fine.
+fn bounded<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    static POOL: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+    let pool = POOL.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        let rx = Arc::new(Mutex::new(rx));
+        for i in 0..HASH_THREADS {
+            let rx = rx.clone();
+            std::thread::Builder::new()
+                .name(format!("pagemeter-argon2-{i}"))
+                .spawn(move || {
+                    loop {
+                        let job = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                        let Ok(job) = job else { break };
+                        // A panicking job reports to its caller (below)
+                        // without taking the thread down.
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                    }
+                })
+                .expect("starting a password hashing thread");
+        }
+        tx
+    });
+    let (tx, rx) = mpsc::sync_channel(1);
+    pool.send(Box::new(move || {
+        let _ = tx.send(f());
+    }))
+    .expect("the password hashing threads are running");
+    rx.recv().expect("password hashing panicked")
+}
+
 /// Hash a password into a PHC string with a fresh random salt.
 pub fn hash(password: &str) -> String {
     let salt = random_bytes::<SALT_LEN>();
-    hasher()
-        .hash_password_with_salt(password.as_bytes(), &salt)
-        .expect("Argon2 hashing with valid parameters and salt")
-        .to_string()
+    let password = password.to_owned();
+    bounded(move || {
+        hasher()
+            .hash_password_with_salt(password.as_bytes(), &salt)
+            .expect("Argon2 hashing with valid parameters and salt")
+            .to_string()
+    })
 }
 
 /// Whether `password` matches the stored PHC string. False for malformed or
 /// non-Argon2 hashes; never panics.
 pub fn verify(password: &str, phc: &str) -> bool {
-    let Ok(parsed) = PasswordHash::new(phc) else {
-        return false;
-    };
-    if !parsed.algorithm.as_str().starts_with("argon2") {
-        return false;
+    match PasswordHash::new(phc) {
+        Ok(parsed) if parsed.algorithm.as_str().starts_with("argon2") => {}
+        _ => return false,
     }
-    // Verification uses the parameters recorded in the hash.
-    Argon2::default()
-        .verify_password(password.as_bytes(), &parsed)
-        .is_ok()
+    let (password, phc) = (password.to_owned(), phc.to_owned());
+    bounded(move || {
+        let Ok(parsed) = PasswordHash::new(&phc) else {
+            return false;
+        };
+        // Verification uses the parameters recorded in the hash.
+        Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok()
+    })
 }
 
 /// Whether a stored hash uses other parameters than [`hash`] would now.
@@ -247,5 +295,40 @@ mod tests {
             assert!(!verify("x", bad), "{bad:?}");
             assert!(needs_rehash(bad), "{bad:?}");
         }
+    }
+
+    /// A burst of sign-ins runs Argon2 only on the few hashing threads, so
+    /// at most that many 19 MiB blocks are ever allocated (and kept).
+    #[test]
+    fn hashing_runs_on_a_bounded_pool() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NOW: AtomicUsize = AtomicUsize::new(0);
+        static PEAK: AtomicUsize = AtomicUsize::new(0);
+        let threads: Vec<_> = (0..16)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    bounded(|| {
+                        let n = NOW.fetch_add(1, Ordering::SeqCst) + 1;
+                        PEAK.fetch_max(n, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        NOW.fetch_sub(1, Ordering::SeqCst);
+                        std::thread::current().name().map(String::from)
+                    })
+                })
+            })
+            .collect();
+        for t in threads {
+            let name = t.join().unwrap().unwrap_or_default();
+            assert!(name.starts_with("pagemeter-argon2-"), "{name}");
+        }
+        let peak = PEAK.load(Ordering::SeqCst);
+        assert!((1..=HASH_THREADS).contains(&peak), "peak {peak}");
+        // A panicking job is reported to its caller and the pool keeps going.
+        let r = std::thread::spawn(|| bounded(|| -> u8 { panic!("boom") })).join();
+        assert!(r.is_err());
+        assert!(verify(
+            "correct horse battery",
+            &hash("correct horse battery")
+        ));
     }
 }
