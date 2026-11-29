@@ -33,6 +33,9 @@ pub struct SiteInfo {
     /// First and last dates with data, in the site's time zone.
     pub first_data: Option<String>,
     pub last_data: Option<String>,
+    /// Goals whose conversion rates the dashboard shows
+    /// (`GET /sites/{code}/goals`).
+    pub goals: Vec<crate::goals::Goal>,
     /// Settings, for callers who can manage the site.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<SiteSettings>,
@@ -73,6 +76,7 @@ fn info(conn: &Connection, s: &Site, admin: bool) -> ApiResult<SiteInfo> {
         include_subdomains: s.include_subdomains,
         first_data: bounds.and_then(|b| date(b.0)),
         last_data: bounds.and_then(|b| date(b.1)),
+        goals: crate::goals::list(conn, s.id)?,
         settings: admin.then(|| SiteSettings {
             allow_local: s.allow_local,
             honour_gpc: s.honour_gpc,

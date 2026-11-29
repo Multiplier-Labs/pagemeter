@@ -74,6 +74,22 @@ const PAGES: &[(&str, Who, bool)] = &[
     ("/setup", Who::Fresh, true),
     ("/", Who::Owner, true),
     ("/?period=7d&filter=country:is:EE", Who::Owner, true),
+    // Biggest changes and goals tabs; the filter form.
+    (
+        "/?period=7d&pages=changes&sources=changes&events=goals",
+        Who::Owner,
+        true,
+    ),
+    (
+        "/#a11y-click=button[aria-haspopup=dialog]",
+        Who::Owner,
+        true,
+    ),
+    (
+        "/share/{slug}?pages=changes#a11y-click=button[aria-haspopup=dialog]",
+        Who::Anonymous,
+        true,
+    ),
     ("/live", Who::Owner, true),
     ("/settings/sites", Who::Owner, true),
     ("/settings/sites/{code}", Who::Owner, true),
@@ -291,6 +307,23 @@ fn seed(db: &Path) -> (String, String, String) {
         .unwrap()
         .public_slug
         .expect("public slug");
+    let site = sites::find(&conn, "a11y").unwrap().unwrap();
+    pagemeter::goals::create(
+        &conn,
+        &site,
+        "Newsletter signup",
+        pagemeter::goals::GoalKind::Event,
+        "signup",
+    )
+    .unwrap();
+    pagemeter::goals::create(
+        &conn,
+        &site,
+        "",
+        pagemeter::goals::GoalKind::Page,
+        "/pricing",
+    )
+    .unwrap();
     let uid = accounts::create_user(
         &conn,
         "owner@a11y.example",

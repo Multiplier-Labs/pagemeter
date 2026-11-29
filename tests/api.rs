@@ -2047,6 +2047,217 @@ async fn public_dashboards_hide_referrer_urls() {
     srv.stop().await;
 }
 
+#[tokio::test]
+async fn goals_and_conversion_rates() {
+    let srv = Srv::start().await;
+    let mut owner = srv.owner().await;
+    owner
+        .create_site("alpha", "alpha.example")
+        .await
+        .expect(201);
+    // Four visits from four IPs: two from the newsletter. Visit 1 signs up
+    // twice and views /thanks twice; visit 3 views only /thanks-preview.
+    let pv = |path: &str, r: &str| json!({"s": "alpha", "k": "pv", "u": format!("https://alpha.example{path}"), "r": r});
+    let signup = json!({"s": "alpha", "k": "ev", "n": "signup", "u": "https://alpha.example/"});
+    send_hit(&srv, "203.0.113.1", pv("/?utm_source=newsletter", "")).await;
+    send_hit(&srv, "203.0.113.1", signup.clone()).await;
+    send_hit(&srv, "203.0.113.1", signup.clone()).await;
+    send_hit(&srv, "203.0.113.1", pv("/thanks", "")).await;
+    // Not a reload: another page came in between.
+    send_hit(&srv, "203.0.113.1", pv("/", "")).await;
+    send_hit(&srv, "203.0.113.1", pv("/thanks", "")).await;
+    send_hit(&srv, "203.0.113.2", pv("/?utm_source=newsletter", "")).await;
+    send_hit(
+        &srv,
+        "203.0.113.3",
+        pv("/thanks-preview", "https://www.google.com/"),
+    )
+    .await;
+    send_hit(&srv, "203.0.113.4", pv("/", "")).await;
+    send_hit(&srv, "203.0.113.4", signup.clone()).await;
+    srv.flush();
+
+    // No goals yet: the site lists none, results are empty.
+    let site = owner.get("/api/v1/sites/alpha").await.expect(200);
+    assert_eq!(site.body["goals"], json!([]));
+    let r = owner
+        .get("/api/v1/sites/alpha/goals?period=today")
+        .await
+        .expect(200);
+    assert_eq!(r.body["goals"], json!([]));
+
+    let g = owner
+        .post(
+            "/api/v1/sites/alpha/goals",
+            json!({"label": "Newsletter signup", "kind": "event", "value": " signup "}),
+        )
+        .await
+        .expect(201);
+    assert_eq!(g.body["value"], "signup");
+    let signup_id = g.body["id"].as_i64().unwrap();
+    // A page goal is stored normalised, like recorded paths; no label → the path.
+    let g = owner
+        .post(
+            "/api/v1/sites/alpha/goals",
+            json!({"kind": "page", "value": "/thanks/"}),
+        )
+        .await
+        .expect(201);
+    assert_eq!(g.body["value"], "/thanks");
+    assert_eq!(g.body["label"], "/thanks");
+    // Validation and duplicates.
+    for body in [
+        json!({"kind": "page", "value": "thanks"}),
+        json!({"kind": "page", "value": "/docs/*"}),
+        json!({"kind": "event", "value": "  "}),
+        json!({"kind": "event", "value": "x", "label": "y".repeat(101)}),
+    ] {
+        owner
+            .post("/api/v1/sites/alpha/goals", body)
+            .await
+            .problem(422);
+    }
+    owner
+        .post(
+            "/api/v1/sites/alpha/goals",
+            json!({"kind": "bogus", "value": "x"}),
+        )
+        .await
+        .problem(400);
+    owner
+        .post(
+            "/api/v1/sites/alpha/goals",
+            json!({"kind": "event", "value": "signup"}),
+        )
+        .await
+        .problem(409);
+
+    let site = owner.get("/api/v1/sites/alpha").await.expect(200);
+    assert_eq!(site.body["goals"].as_array().unwrap().len(), 2);
+
+    // 4 visits; signup: visits 1 and 4 (visit 1's two events count once);
+    // /thanks: visit 1 only (twice, counted once; /thanks-preview isn't it).
+    let r = owner
+        .get("/api/v1/sites/alpha/goals?period=today")
+        .await
+        .expect(200);
+    let goals = r.body["goals"].as_array().unwrap();
+    assert_eq!(goals.len(), 2, "{}", r.body);
+    assert_eq!(goals[0]["label"], "Newsletter signup");
+    assert_eq!(goals[0]["kind"], "event");
+    assert_eq!(
+        (
+            goals[0]["conversions"].as_i64(),
+            goals[0]["visits"].as_i64()
+        ),
+        (Some(2), Some(4)),
+        "{}",
+        r.body
+    );
+    assert_eq!(goals[0]["rate"], 0.5);
+    assert_eq!(
+        (
+            goals[1]["conversions"].as_i64(),
+            goals[1]["visits"].as_i64()
+        ),
+        (Some(1), Some(4))
+    );
+    assert_eq!(r.body["approximate"], false);
+    let summary = owner
+        .get("/api/v1/sites/alpha/summary?period=today")
+        .await
+        .expect(200);
+    assert_eq!(summary.body["summary"]["visits"]["value"], 4.0);
+
+    // Filters apply: newsletter visits 2, one signed up.
+    let r = owner
+        .get("/api/v1/sites/alpha/goals?period=today&filter=utm_source:is:newsletter")
+        .await
+        .expect(200);
+    assert_eq!(r.body["goals"][0]["conversions"], 1);
+    assert_eq!(r.body["goals"][0]["visits"], 2);
+    assert_eq!(r.body["filters"], json!(["utm_source:is:newsletter"]));
+    // No visits: rate null.
+    let r = owner
+        .get("/api/v1/sites/alpha/goals?period=today&filter=country:is:ZZ")
+        .await
+        .expect(200);
+    assert_eq!(r.body["goals"][0]["visits"], 0);
+    assert_eq!(r.body["goals"][0]["rate"], Value::Null);
+
+    // A read token sees results but can't change goals.
+    let t = owner
+        .token("reader", &["read"], &["alpha"], false)
+        .await
+        .expect(201);
+    let secret = t.body["token"].as_str().unwrap().to_string();
+    srv.bearer(
+        &secret,
+        reqwest::Method::GET,
+        "/api/v1/sites/alpha/goals?period=today",
+        None,
+    )
+    .await
+    .expect(200);
+    srv.bearer(
+        &secret,
+        reqwest::Method::POST,
+        "/api/v1/sites/alpha/goals",
+        Some(json!({"kind": "event", "value": "x"})),
+    )
+    .await
+    .problem(403);
+    srv.bearer(
+        &secret,
+        reqwest::Method::DELETE,
+        &format!("/api/v1/sites/alpha/goals/{signup_id}"),
+        None,
+    )
+    .await
+    .problem(403);
+
+    // Public dashboards don't have goal results.
+    let r = owner
+        .patch("/api/v1/sites/alpha", json!({"public": true}))
+        .await
+        .expect(200);
+    let slug = r.body["settings"]["public_slug"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    srv.anon(reqwest::Method::GET, &format!("/api/v1/share/{slug}/goals"))
+        .await
+        .problem(404);
+    srv.anon(reqwest::Method::GET, "/api/v1/sites/alpha/goals")
+        .await
+        .problem(401);
+
+    // Removing a goal removes only its definition.
+    owner
+        .delete(&format!("/api/v1/sites/alpha/goals/{signup_id}"))
+        .await
+        .expect(204);
+    owner
+        .delete(&format!("/api/v1/sites/alpha/goals/{signup_id}"))
+        .await
+        .problem(404);
+    owner
+        .delete("/api/v1/sites/alpha/goals/abc")
+        .await
+        .problem(404);
+    let r = owner
+        .get("/api/v1/sites/alpha/goals?period=today")
+        .await
+        .expect(200);
+    assert_eq!(r.body["goals"].as_array().unwrap().len(), 1);
+    let s = owner
+        .get("/api/v1/sites/alpha/summary?period=today")
+        .await
+        .expect(200);
+    assert_eq!(s.body["summary"]["events"]["value"], 3.0);
+    srv.stop().await;
+}
+
 // ---------------------------------------------------------------------------
 // 10. Server-side counting
 

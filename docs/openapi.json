@@ -1895,6 +1895,241 @@
         ]
       }
     },
+    "/api/v1/sites/{code}/goals": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "The site's goals with their conversion rates for a period and filters:\nof the visits counted in the summary, how many sent the goal's event or\nviewed its page.",
+        "operationId": "goal_results",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "`today`, `yesterday`, `7d`, `28d`, `30d` (default), `90d`, `mtd`,\n`last_month`, `ytd`, `12mo` or `all`; or use `start` and `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "description": "First day (YYYY-MM-DD, site time zone), with `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "Last day, inclusive.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "compare",
+            "in": "query",
+            "description": "`previous` (default), `year` or `none`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "`<dimension>:<op>:<value>`, repeatable; op is `is`, `is_not` or\n`contains`; `|` separates alternative values.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "Add a goal (admin scope). It applies to all retained data at once.",
+        "operationId": "create_goal",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGoal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Goal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sites/{code}/goals/{id}": {
+      "delete": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "Remove a goal (admin scope). Only the definition goes; no data changes.",
+        "operationId": "delete_goal",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/sites/{code}/realtime": {
       "get": {
         "tags": [
@@ -2774,6 +3009,26 @@
           }
         }
       },
+      "CreateGoal": {
+        "type": "object",
+        "required": [
+          "kind",
+          "value"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/GoalKind"
+          },
+          "label": {
+            "type": "string",
+            "description": "What the goal is called on the dashboard; defaults to the value."
+          },
+          "value": {
+            "type": "string",
+            "description": "An exact event name (`signup`), or an exact page path (`/thanks`)."
+          }
+        }
+      },
       "CreateInvite": {
         "type": "object",
         "required": [
@@ -2991,6 +3246,106 @@
             "description": "Seconds before now."
           },
           "source": {
+            "type": "string"
+          }
+        }
+      },
+      "Goal": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "kind",
+          "value"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GoalKind"
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "description": "The event name or the page path (as recorded: normalised, with the\nquery string if the site keeps it)."
+          }
+        }
+      },
+      "GoalKind": {
+        "type": "string",
+        "enum": [
+          "event",
+          "page"
+        ]
+      },
+      "GoalResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Goal"
+          },
+          {
+            "type": "object",
+            "required": [
+              "conversions",
+              "visits"
+            ],
+            "properties": {
+              "conversions": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Visits of the period that reached the goal (each at most once)."
+              },
+              "rate": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "`conversions ÷ visits` (0–1); null without visits."
+              },
+              "visits": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Visits of the period, as in the summary."
+              }
+            }
+          }
+        ]
+      },
+      "GoalsResponse": {
+        "type": "object",
+        "required": [
+          "site",
+          "period",
+          "filters",
+          "approximate",
+          "goals"
+        ],
+        "properties": {
+          "approximate": {
+            "type": "boolean",
+            "description": "The period includes imported days rebuilt from aggregates, where\nvisits are approximate."
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "goals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GoalResult"
+            }
+          },
+          "period": {
+            "$ref": "#/components/schemas/PeriodInfo"
+          },
+          "site": {
             "type": "string"
           }
         }
@@ -3772,7 +4127,8 @@
           "timezone",
           "enabled",
           "domains",
-          "include_subdomains"
+          "include_subdomains",
+          "goals"
         ],
         "properties": {
           "code": {
@@ -3793,6 +4149,13 @@
               "null"
             ],
             "description": "First and last dates with data, in the site's time zone."
+          },
+          "goals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Goal"
+            },
+            "description": "Goals whose conversion rates the dashboard shows\n(`GET /sites/{code}/goals`)."
           },
           "include_subdomains": {
             "type": "boolean"

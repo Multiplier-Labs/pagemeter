@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Goals.** In a site's settings, owners and admins can mark one exact
+  event name (`signup`) or page path (`/thanks`) as a goal. The overview's
+  Events panel gets a Goals tab with each goal's conversion rate, such as
+  "12 of 300 visits · 4%", for the selected period and filters. A visit
+  counts once per goal; goals apply to all retained data at once. API:
+  `GET/POST /api/v1/sites/{code}/goals`, `DELETE …/goals/{id}`. Not shown
+  on public dashboards.
+- **Filter button** next to the period picker: choose a field, `is`,
+  `is not` or `contains`, and a value (with suggestions; `/docs/*` globs on
+  paths). Filters stay in the URL as before.
+- **Biggest changes** tab in the Pages and Sources panels while a
+  comparison is on: the five pages or sources that gained or lost the most
+  visitors (e.g. "/pricing · 250 → 50 · −200"), including ones that dropped
+  to zero, with new ones marked.
+
 ## [0.2.3] - 2026-11-29
 
 ### Added

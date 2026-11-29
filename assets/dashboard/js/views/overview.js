@@ -31,14 +31,43 @@ const LOWER_IS_BETTER = new Set(['bounce_rate']);
 // Metrics whose values aren't whole numbers; the rest get whole-number axis labels.
 const FRACTIONAL = new Set(['views_per_visit', 'bounce_rate']);
 
+// Tabs are [key, label, heading]. Besides dimensions, `changes` ranks the
+// panel's `changes` dimension by visitors gained or lost (with a
+// comparison only) and `goals` lists conversion rates (signed in, once the
+// site has goals).
 const PANELS = [
-  { key: 'pages', title: 'Pages', spark: true, tabs: [['page', 'Top pages', 'Top pages'], ['entry_page', 'Entry', 'Entry pages'], ['exit_page', 'Exit', 'Exit pages']] },
-  { key: 'sources', title: 'Sources', tabs: [['channel', 'Channels', 'Channels'], ['source', 'Sources', 'Sources'], ['utm_campaign', 'Campaigns', 'Campaigns'], ['referrer', 'Referrer URLs', 'Referrer URLs']] },
+  { key: 'pages', title: 'Pages', spark: true, changes: 'page', tabs: [['page', 'Top pages', 'Top pages'], ['entry_page', 'Entry', 'Entry pages'], ['exit_page', 'Exit', 'Exit pages'], ['changes', 'Biggest changes', 'Page']] },
+  { key: 'sources', title: 'Sources', changes: 'source', tabs: [['channel', 'Channels', 'Channels'], ['source', 'Sources', 'Sources'], ['utm_campaign', 'Campaigns', 'Campaigns'], ['referrer', 'Referrer URLs', 'Referrer URLs'], ['changes', 'Biggest changes', 'Source']] },
   { key: 'locations', title: 'Locations', tabs: [['country', 'Countries', 'Countries'], ['region', 'Regions', 'Regions']] },
   { key: 'tech', title: 'Technology', tabs: [['browser', 'Browsers', 'Browsers'], ['system', 'Systems', 'Systems'], ['device', 'Devices', 'Devices']] },
   { key: 'languages', title: 'Languages', tabs: [['language', 'Languages', 'Languages']] },
-  { key: 'events', title: 'Events', tabs: [['event', 'Events', 'Events']] },
+  { key: 'events', title: 'Events', tabs: [['event', 'Events', 'Events'], ['goals', 'Goals', 'Goal']] },
 ];
+const CHANGES_SHOWN = 5;
+const PATH_DIMS = new Set(['page', 'entry_page', 'exit_page']);
+const OPS = [['is', 'is'], ['is_not', 'is not'], ['contains', 'contains']];
+
+/** A hint for the filter form's value field. */
+function valueHint(dim) {
+  if (PATH_DIMS.has(dim)) return 'Use * as a wildcard with "is" or "is not": /docs/* matches every page under /docs/.';
+  if (dim === 'country') return 'A two-letter country code, e.g. EE. Pick from the suggestions to see names.';
+  if (dim === 'language') return 'A two-letter language code, e.g. en.';
+  if (dim === 'channel') return 'direct, website, search, social, email, ai or campaign.';
+  if (dim === 'device') return 'phone, tablet, laptop, desktop or unknown.';
+  return '"is" matches the whole value exactly; "contains" matches part of it, ignoring case.';
+}
+
+/** Risers, fallers and newcomers, biggest absolute change first. */
+function biggestChanges(t) {
+  return [...t.risers, ...t.fallers, ...t.newcomers]
+    .sort((a, b) => Math.abs(b.change) - Math.abs(a.change) || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0))
+    .slice(0, CHANGES_SHOWN);
+}
+
+/** "+30" / "−200" (with a real minus sign). */
+function signed(n) {
+  return `${n > 0 ? '+' : n < 0 ? '−' : '±'}${fmt.exact(Math.abs(n))}`;
+}
 
 const DIM_NAMES = {
   page: 'Page', entry_page: 'Entry page', exit_page: 'Exit page', channel: 'Channel', source: 'Source',
@@ -224,8 +253,75 @@ export async function render(root, ctx) {
         if (v) state.update({ period: v, start: null, end: null });
       },
     }, h('option', { value: '', text: 'More…' }), MORE.map(([v, label]) => h('option', { value: v, selected: v === moreValue, text: label })));
+    const filterBtn = h('button', {
+      class: 'btn', type: 'button', 'aria-haspopup': 'dialog', onclick: () => filterDialog(st), text: 'Filter',
+    });
     const range = h('span', { class: 'muted', text: info ? fmt.range(info.start, info.end) + (info.in_progress ? ' (so far)' : '') : '' });
-    mount(toolbar, seg, more, range);
+    mount(toolbar, seg, more, filterBtn, range);
+  }
+
+  /** The filter form: field, operator and value. */
+  function filterDialog(st) {
+    const dims = Object.keys(DIM_NAMES).filter((d) => !(pub && !pub.referrers && d === 'referrer'));
+    const fieldSel = h('select', {}, dims.map((d) => h('option', { value: d, text: DIM_NAMES[d] })));
+    const opSel = h('select', {}, OPS.map(([v, t]) => h('option', { value: v, text: t })));
+    const listId = uid('values');
+    const hintId = uid('hint');
+    const errId = uid('err');
+    const value = h('input', {
+      id: uid('f'), type: 'text', autocomplete: 'off', spellcheck: 'false', maxlength: '2000', list: listId,
+      'aria-describedby': `${hintId} ${errId}`,
+    });
+    const suggestions = h('datalist', { id: listId });
+    const hint = h('div', { class: 'hint', id: hintId });
+    const err = h('div', { class: 'form-error', id: errId });
+    const apply = h('button', { class: 'btn primary', type: 'submit', text: 'Apply' });
+    const cancel = h('button', { class: 'btn', type: 'button', text: 'Cancel' });
+    const dlg = dialog('Filter', { footer: [cancel, apply] });
+    const form = h('form', { id: uid('filter'), novalidate: true },
+      h('div', { class: 'filter-form' }, fieldOf('Field', fieldSel), fieldOf('Operator', opSel),
+        h('div', { class: 'field grow' }, h('label', { for: value.id, text: 'Value' }), value, suggestions, hint, err)));
+    apply.setAttribute('form', form.id);
+    let seq = 0;
+    async function suggest() {
+      const dim = fieldSel.value;
+      hint.textContent = valueHint(dim);
+      mount(suggestions);
+      const mine = ++seq;
+      try {
+        const r = await api(`${statsBase}/breakdown/${dim}`, { params: { ...apiParams(st), compare: 'none', filter: [], limit: 100 } });
+        if (mine !== seq) return;
+        mount(suggestions, r.breakdown.items.filter((i) => i.value !== '').map((i) => {
+          const name = display(dim, i);
+          const label = PATH_DIMS.has(dim) ? i.label : name !== i.value ? name : null;
+          return h('option', { value: i.value, label: label || null });
+        }));
+      } catch (e) { /* suggestions are optional */ }
+    }
+    fieldSel.addEventListener('change', suggest);
+    value.addEventListener('input', () => { err.textContent = ''; value.removeAttribute('aria-invalid'); });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const v = value.value.trim();
+      if (!v) {
+        err.textContent = 'Enter a value to filter by.';
+        value.setAttribute('aria-invalid', 'true');
+        value.focus();
+        return;
+      }
+      const dim = fieldSel.value;
+      const op = opSel.value;
+      const f = `${dim}:${op}:${v}`;
+      dlg.close();
+      // A new value for the same field and operator replaces the old one.
+      const rest = st.filters.filter((x) => !x.startsWith(`${dim}:${op}:`));
+      if (!st.filters.includes(f)) state.update({ filter: [...rest, f] });
+      status.textContent = `Filtered: ${filterText(f)}`;
+    });
+    cancel.addEventListener('click', () => dlg.close());
+    dlg.body.append(form);
+    suggest();
+    fieldSel.focus();
   }
 
   function customRange(st) {
@@ -369,6 +465,10 @@ export async function render(root, ctx) {
 
   function panelTabs(panel, st) {
     let tabs = panel.tabs;
+    // "previous" has nothing to compare "all time" with.
+    const comparing = st.compare !== 'none' && !(st.period === 'all' && st.compare !== 'year');
+    if (!comparing) tabs = tabs.filter(([d]) => d !== 'changes');
+    if (pub || !(site.goals && site.goals.length)) tabs = tabs.filter(([d]) => d !== 'goals');
     if (pub && !pub.referrers) tabs = tabs.filter(([d]) => d !== 'referrer');
     if (!pub || pub.referrers) {
       // Referrer URLs are a drill-down of a website source.
@@ -378,9 +478,71 @@ export async function render(root, ctx) {
     return tabs;
   }
 
+  function activeTab(panel, st) {
+    const tabs = panelTabs(panel, st);
+    return tabs.find(([d]) => d === st.tabs[panel.key]) ? st.tabs[panel.key] : tabs[0][0];
+  }
+
+  function fetchPanel(panel, st, params, signal) {
+    const tab = activeTab(panel, st);
+    if (tab === 'changes') {
+      return api(`${statsBase}/trending`, { params: { ...params, dimension: panel.changes, limit: CHANGES_SHOWN }, signal });
+    }
+    if (tab === 'goals') return api(`${statsBase}/goals`, { params, signal });
+    return api(`${statsBase}/breakdown/${tab}`, { params: { ...params, limit: 8, sparkline: panel.spark ? 'true' : undefined }, signal });
+  }
+
+  /** Biggest changes: "/pricing · 250 → 50 · −200 visitors". */
+  function changesList(panel, st, data, heading) {
+    const dim = panel.changes;
+    const items = biggestChanges(data.trending);
+    if (!items.length) return [h('p', { class: 'empty', text: 'No changes above the traffic threshold for this period.' })];
+    const max = Math.max(1, ...items.map((i) => Math.abs(i.change)));
+    const hintId = uid('hint');
+    return [
+      h('span', { class: 'sr-only', id: hintId, text: 'Select to filter the dashboard by this value.' }),
+      h('div', { class: 'list-head', 'aria-hidden': 'true' }, h('span', { text: heading }), h('span', { text: 'Visitors' })),
+      h('ol', {}, items.map((item) => {
+        const isNew = item.previous_visitors === 0;
+        const sub = dim === 'page' && item.label ? item.label : null;
+        return h('li', {}, h('button', {
+          class: 'item', type: 'button', 'aria-describedby': hintId,
+          onclick: () => addFilter(st, dim, item.value),
+        },
+        h('span', { class: 'bar', style: { width: `${Math.max(1, (Math.abs(item.change) / max) * 100)}%` }, 'aria-hidden': 'true' }),
+        h('span', { class: 'name' }, display(dim, item), sub ? h('span', { class: 'sub', text: sub }) : null),
+        isNew
+          ? h('span', { class: 'tag', text: 'New' })
+          : h('span', { class: 'was' }, fmt.exact(item.previous_visitors), h('span', { 'aria-hidden': 'true', text: ' → ' }), h('span', { class: 'sr-only', text: ' to ' }), fmt.exact(item.visitors)),
+        h('span', { class: ['count', item.change > 0 ? 'up' : 'down'] }, signed(item.change), h('span', { class: 'sr-only', text: ' visitors' }))));
+      })),
+      h('p', { class: 'small muted list-note', text: `Visitors gained or lost ${compareText(st, data.period) || 'vs the comparison period'}. Values under ${fmt.exact(data.trending.min_visitors)} visitors in both periods are left out.` }),
+    ];
+  }
+
+  /** Goals: "Newsletter signup · 12 of 300 visits · 4%". */
+  function goalsList(data, heading) {
+    const goals = data.goals;
+    if (!goals.length) return [h('p', { class: 'empty', text: 'No goals yet.' })];
+    return [
+      h('div', { class: 'list-head', 'aria-hidden': 'true' }, h('span', { text: heading }), h('span', { text: 'Conversion' })),
+      h('ol', {}, goals.map((g) => h('li', {}, h('div', { class: 'item static' },
+        h('span', { class: 'bar', style: { width: `${Math.max(1, (g.rate || 0) * 100)}%` }, 'aria-hidden': 'true' }),
+        h('span', { class: 'name' }, g.label, g.label !== g.value ? h('span', { class: 'sub', text: g.value }) : null),
+        h('span', { class: 'was', text: `${fmt.exact(g.conversions)} of ${fmt.exact(g.visits)} visits` }),
+        h('span', { class: 'count', text: g.rate === null || g.rate === undefined ? '—' : fmt.percent(g.rate) }))))),
+      data.approximate
+        ? h('p', { class: 'small muted list-note', text: 'This period includes imported days rebuilt from aggregate data: visit counts are approximate there.' })
+        : null,
+      site.settings
+        ? h('div', { class: 'list-foot' }, h('a', { class: 'btn ghost', href: href(`/settings/sites/${encodeURIComponent(site.code)}`), 'data-route': `/settings/sites/${encodeURIComponent(site.code)}`, text: 'Manage goals' }))
+        : null,
+    ];
+  }
+
   function renderPanel(panel, st, data) {
     const tabs = panelTabs(panel, st);
-    const active = tabs.find(([d]) => d === st.tabs[panel.key]) ? st.tabs[panel.key] : tabs[0][0];
+    const active = activeTab(panel, st);
     const [, , heading] = tabs.find(([d]) => d === active);
     const headId = uid('panel');
     const tablist = tabs.length > 1 ? h('div', { class: 'tabs', role: 'tablist', 'aria-label': `${panel.title} views` },
@@ -401,6 +563,8 @@ export async function render(root, ctx) {
       mount(body, h('p', { class: 'empty', text: 'Loading…' }));
       return section;
     }
+    if (active === 'changes') { mount(body, changesList(panel, st, data, heading)); return section; }
+    if (active === 'goals') { mount(body, goalsList(data, heading)); return section; }
     const b = data.breakdown;
     const max = Math.max(1, ...b.items.map((i) => i.visitors));
     const hintId = uid('hint');
@@ -518,11 +682,7 @@ export async function render(root, ctx) {
     renderChips(st);
     showEmpty();
     const params = apiParams(st);
-    const panelData = PANELS.map((p) => {
-      const tabs = panelTabs(p, st);
-      const dim = tabs.find(([d]) => d === st.tabs[p.key]) ? st.tabs[p.key] : tabs[0][0];
-      return api(`${statsBase}/breakdown/${dim}`, { params: { ...params, limit: 8, sparkline: p.spark ? 'true' : undefined }, signal });
-    });
+    const panelData = PANELS.map((p) => fetchPanel(p, st, params, signal));
     mount(panelsEl, PANELS.map((p) => renderPanel(p, st, null)));
     try {
       const [summary, series] = await Promise.all([

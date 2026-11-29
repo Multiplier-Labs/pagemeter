@@ -10,7 +10,10 @@ use rusqlite::{Connection, OpenFlags};
 
 /// Forward-only migrations, applied in order. The schema version is stored
 /// in `PRAGMA user_version` and equals the number of applied migrations.
-const MIGRATIONS: &[(&str, &str)] = &[("init", include_str!("../migrations/0001_init.sql"))];
+const MIGRATIONS: &[(&str, &str)] = &[
+    ("init", include_str!("../migrations/0001_init.sql")),
+    ("goals", include_str!("../migrations/0002_goals.sql")),
+];
 
 /// The schema version this binary expects.
 pub fn schema_version() -> u32 {

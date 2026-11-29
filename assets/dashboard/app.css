@@ -427,3 +427,18 @@ main.wrap { padding-top: 24px; padding-bottom: 48px; }
    interactive, so they show no focus ring. */
 .settings-content h1[tabindex="-1"]:focus { outline: none; }
 .settings-content select { max-width: 100%; }
+
+/* Filter form, biggest changes and goals --------------------------------- */
+
+.filter-form { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+.filter-form .field { margin-bottom: 4px; }
+.filter-form .grow { flex: 1 1 220px; }
+.filter-form input { width: 100%; }
+.item.static { cursor: default; }
+.item.static:hover .name { text-decoration: none; }
+.item .was { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
+.item .tag {
+  font-size: 0.75rem; font-weight: 650; padding: 1px 8px; border-radius: 999px;
+  border: 1px solid var(--border-strong); color: var(--text); background: var(--card);
+}
+.list-note { margin: 4px 8px 8px; }

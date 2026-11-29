@@ -65,7 +65,7 @@ under the same terms (inbound = outbound, stated in `CONTRIBUTING.md`, no CLA).
 - No per-user identity or cross-day visitor linking. It's impossible by design.
 - No hosted multi-tenant SaaS features (billing, sign-up, organisations) in 0.2.
 - No funnels, goals with conversion paths, or cohort analysis in 0.2. These are
-  candidates for later versions (§16).
+  candidates for later versions (§16). Single-step goals (§8.7) are in.
 
 ---
 
@@ -479,6 +479,18 @@ Live visitors, page views per minute for the last 30 minutes, and a feed of
 the last 50 page views and events (path, source, country, device, relative
 time). There's no visitor ID and nothing that identifies a person.
 
+### 8.7 Goals
+
+A site can define up to 20 **goals**, each one exact event name or one
+exact page path (normalised like recorded paths, no globs). For a period and
+filters, a goal's **conversion rate** = visits that include at least one
+matching event or page view ÷ the visits counted in the summary. A visit
+counts at most once per goal and is judged as a whole: a page filter selects
+visits but doesn't hide their other hits from the goal. Goals are computed
+from recorded hits, so they cover retained history as soon as they're
+defined; removing one removes only its definition. Goal results need read
+access and aren't shown on public dashboards.
+
 ---
 
 ## 9. Dashboard
@@ -486,14 +498,18 @@ time). There's no visitor ID and nothing that identifies a person.
 ### 9.1 Layout and behaviour
 
 - **Header**: site switcher, period picker with comparison toggle, active
-  filter chips, theme menu (Auto/Light/Dark).
+  filter chips, a **Filter** button (field, operator `is` / `is not` /
+  `contains`, value; `*` globs on paths), theme menu (Auto/Light/Dark).
 - **Summary cards**: the §8.1 metrics with comparison deltas. Clicking a card
   switches the main chart's metric.
 - **Main chart**: the selected metric over time with the comparison overlay.
   It's keyboard-accessible, with a "Show as table" toggle.
 - **Panels**: Pages (tabs: Top / Entry / Exit), Sources (tabs: Channels /
   Sources / Campaigns), Locations (Countries / Regions), Technology
-  (Browsers / Systems / Devices), Languages, Events.
+  (Browsers / Systems / Devices), Languages, Events (and Goals, §8.7, once
+  the site has one). While a comparison is on, Pages and Sources also offer
+  **Biggest changes**: the five pages or sources with the largest absolute
+  change in visitors (§8.5), including ones that fell to zero.
 - **Click any row to filter** the entire dashboard. Each panel has "Show all",
   which opens a searchable, paginated full list with CSV download.
 - **State in the URL** (period, comparison, filters, tabs), so any view can be
@@ -583,6 +599,7 @@ GET /api/v1/sites/{code}/summary          ?period|start&end, compare, filters
 GET /api/v1/sites/{code}/timeseries       &metric&granularity
 GET /api/v1/sites/{code}/breakdown/{dim}  &limit&offset&search&sort
 GET /api/v1/sites/{code}/trending         &dimension
+GET /api/v1/sites/{code}/goals            (§8.7)
 GET /api/v1/sites/{code}/realtime
 GET /api/v1/sites/{code}/export           ?start&end&format=csv|ndjson
 ```
@@ -790,7 +807,7 @@ The existing production history moves to 0.2, so nothing is lost.
 
 ## 16. Later (not in 0.2)
 
-Passkeys; goals and simple funnels; custom event properties; scheduled email
+Passkeys; multi-step funnels; custom event properties; scheduled email
 reports; Slack/webhook alerts on traffic anomalies; annotations on the chart;
 search-console keyword import; multi-instance read replicas.
 

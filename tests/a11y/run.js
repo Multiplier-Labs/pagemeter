@@ -112,9 +112,23 @@
     });
   }
 
+  // `#a11y-click=<selector>`: once rendered, click that element (to open a
+  // dialog, say) and check the page after it settles.
+  var clickSel = location.hash.indexOf('#a11y-click=') === 0 ? decodeURIComponent(location.hash.slice(12)) : null;
+
   function tick() {
     var now = Date.now();
     var ok = rendered();
+    if (ok && clickSel && now - lastMutation >= QUIET) {
+      var target = document.querySelector(clickSel);
+      if (!target) errors.push('a11y-click: no element matches ' + clickSel);
+      else target.click();
+      clickSel = null;
+      started = now;
+      lastMutation = now;
+      setTimeout(tick, 100);
+      return;
+    }
     if ((ok && now - lastMutation >= QUIET) || now - started >= MAX_WAIT) {
       run(ok);
       return;

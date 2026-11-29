@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Settings › Sites: list, create, edit, public dashboard, export, delete
+// Settings › Sites: list, create, edit, goals, public dashboard, export, delete
 // (SPEC §3, §4.6, §4.7, §5.1, §6, §9.1, §9.4).
 
 import { api, base, href } from '../../api.js';
@@ -221,6 +221,68 @@ function publicSection(ctx, site, rerender) {
   return section('Public dashboard', box);
 }
 
+function goalsSection(ctx, site, rerender) {
+  const goals = site.goals || [];
+  const err = errorArea();
+  const label = h('input', { type: 'text', autocomplete: 'off', maxlength: '100', placeholder: 'Newsletter signup' });
+  const kind = h('select', {}, h('option', { value: 'event', text: 'Event name' }), h('option', { value: 'page', text: 'Page path' }));
+  const value = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', required: true });
+  const valueField = field('Event name', value, 'Exactly as sent by the tracker, e.g. signup.');
+  kind.addEventListener('change', () => {
+    const page = kind.value === 'page';
+    valueField.querySelector('label').textContent = page ? 'Page path' : 'Event name';
+    valueField.querySelector('.hint').textContent = page
+      ? 'One exact page, e.g. /thanks. /thanks-preview doesn\'t count.'
+      : 'Exactly as sent by the tracker, e.g. signup.';
+  });
+  value.setAttribute('aria-describedby', `${value.getAttribute('aria-describedby')} ${err.id}`);
+  const form = h('form', { novalidate: true },
+    h('h3', { text: 'Add a goal' }),
+    h('div', { class: 'grid-2' }, field('Label', label, 'Shown on the dashboard. Defaults to the value.'), field('Goal type', kind)),
+    valueField,
+    err,
+    h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit', text: 'Add goal' })));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!value.value.trim()) { err.textContent = kind.value === 'page' ? 'Enter a page path.' : 'Enter an event name.'; value.focus(); return; }
+    const r = await busy(form, err, () => api(`/sites/${encodeURIComponent(site.code)}/goals`, {
+      method: 'POST', body: { label: label.value.trim(), kind: kind.value, value: value.value.trim() },
+    }));
+    if (r) {
+      await ctx.refreshSites();
+      toast(`Added goal ${r.label}`);
+      rerender();
+    }
+  });
+  const list = goals.length
+    ? h('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Goals' }, h('table', { class: 'data' },
+      h('caption', { class: 'sr-only', text: 'Goals' }),
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col', text: 'Label' }), h('th', { scope: 'col', text: 'Counts a visit that…' }), h('th', { scope: 'col' }, h('span', { class: 'sr-only', text: 'Actions' })))),
+      h('tbody', {}, goals.map((g) => h('tr', {},
+        h('th', { scope: 'row', text: g.label }),
+        h('td', {}, g.kind === 'page' ? 'views ' : 'sends event ', h('code', { text: g.value })),
+        h('td', { class: 'num' }, h('button', {
+          class: 'btn small', type: 'button', 'aria-label': `Remove goal ${g.label}`, text: 'Remove',
+          onclick: async () => {
+            if (!await confirmDialog(`Remove the goal ${g.label}?`, 'Only the goal is removed; recorded page views and events stay. You can add it again later.', 'Remove goal')) return;
+            const ok = await busy(form, err, async () => {
+              await api(`/sites/${encodeURIComponent(site.code)}/goals/${g.id}`, { method: 'DELETE' });
+              return true;
+            });
+            if (ok) {
+              await ctx.refreshSites();
+              toast(`Removed goal ${g.label}`);
+              rerender();
+            }
+          },
+        })))))))
+    : null;
+  return section('Goals',
+    h('p', { class: 'muted', text: 'A goal counts the visits that reach an outcome: sending an event or viewing a page. The overview shows each goal\'s conversion rate under Events › Goals for any period and filters, including data recorded before you added it.' }),
+    list,
+    form);
+}
+
 function exportSection(site) {
   const url = (fmt) => `${base}/api/v1/sites/${encodeURIComponent(site.code)}/export?format=${fmt}`;
   return section('Export data',
@@ -275,6 +337,7 @@ export function renderEdit(ctx, code, rerender) {
     h('div', { class: 'row' },
       link(`/settings/snippet?site=${encodeURIComponent(site.code)}`, 'Tracking snippet', { class: 'btn' })),
     generalForm(ctx, site, rerender),
+    goalsSection(ctx, site, rerender),
     publicSection(ctx, site, rerender),
     exportSection(site),
     deleteSection(ctx, site),

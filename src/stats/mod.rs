@@ -1296,6 +1296,94 @@ pub fn trending(
 }
 
 // ---------------------------------------------------------------------------
+// Goal conversions
+
+/// Visits of the period and, per goal, how many of them reached it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversions {
+    /// Visits counted as in the summary (same period and filters).
+    pub visits: i64,
+    /// For each goal, in order: visits with at least one matching hit.
+    pub converted: Vec<i64>,
+}
+
+/// Count goal conversions. The denominator is the summary's visit count
+/// for the query. A visit converts on a goal when it includes a hit that
+/// matches it: an event with the exact name, or a page view of the exact
+/// path. Each visit counts at most once per goal however often it matches.
+/// The visit is judged as a whole (like bounce and duration), so a page
+/// filter selects the visits but doesn't hide their other hits from the
+/// goal.
+pub fn conversions(
+    conn: &Connection,
+    site: &SiteRef,
+    q: &Query,
+    goals: &[(crate::goals::GoalKind, &str)],
+) -> Result<Conversions> {
+    use crate::goals::GoalKind;
+    if goals.len() > 32 {
+        return Err(StatsError::Invalid("at most 32 goals per query".into()));
+    }
+    let tx = snapshot(conn)?;
+    let conn = &*tx;
+    let preds = filter::resolve(conn, site.id, &q.filters)?;
+    // Each goal as (kind, dictionary id); a value never recorded matches
+    // nothing.
+    let mut targets: Vec<Option<(u8, u32)>> = Vec::with_capacity(goals.len());
+    for (kind, value) in goals {
+        let (sql, k) = match kind {
+            GoalKind::Event => (
+                "SELECT id FROM event_names WHERE site_id = ? AND name = ?",
+                1,
+            ),
+            GoalKind::Page => ("SELECT id FROM paths WHERE site_id = ? AND path = ?", 0),
+        };
+        let id: Option<u32> = conn
+            .prepare_cached(sql)?
+            .query_row(rusqlite::params![site.id, value], |r| r.get(0))
+            .optional()?;
+        targets.push(id.map(|id| (k, id)));
+    }
+    let mut out = Conversions {
+        visits: 0,
+        converted: vec![0; goals.len()],
+    };
+    let mut reached: Vec<u32> = Vec::new();
+    scan(conn, site, &q.range, &preds, |d, sel| {
+        reached.clear();
+        reached.resize(d.visits(), 0);
+        for h in 0..d.hits() {
+            let v = d.h_visit[h] as usize;
+            if !sel.visits[v] {
+                continue;
+            }
+            let key = if d.h_kind[h] == 1 {
+                d.h_event[h]
+            } else {
+                d.h_path[h]
+            };
+            for (i, t) in targets.iter().enumerate() {
+                if *t == Some((d.h_kind[h], key)) {
+                    reached[v] |= 1 << i;
+                }
+            }
+        }
+        for (v, ok) in sel.visits.iter().enumerate() {
+            if !*ok {
+                continue;
+            }
+            out.visits += 1;
+            for (i, c) in out.converted.iter_mut().enumerate() {
+                if reached[v] & (1 << i) != 0 {
+                    *c += 1;
+                }
+            }
+        }
+    })?;
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
 // Realtime (§8.6)
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]

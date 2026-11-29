@@ -223,7 +223,7 @@ impl From<period::PeriodError> for ApiError {
 }
 
 /// Run a statistics call for a readable site.
-async fn with_query<T, F>(
+pub(super) async fn with_query<T, F>(
     s: &ApiState,
     p: Principal,
     code: String,

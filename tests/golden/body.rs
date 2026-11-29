@@ -1420,6 +1420,60 @@ fn filters() {
 }
 
 #[test]
+fn goal_conversions() {
+    use pagemeter::goals::GoalKind::{Event, Page};
+    let f = fixture();
+    let mut c = Check::default();
+    let goals = [
+        (Event, "signup"),
+        (Event, "download"),
+        (Page, "/docs"),
+        (Page, "/pricing"),
+        (Event, "never-sent"),
+    ];
+    let run = |range: Range, filters: &[&str]| {
+        stats::conversions(&f.conn, &f.site, &query(range, None, filters), &goals).unwrap()
+    };
+    let check = |c: &mut Check, label: &str, got: stats::Conversions, visits: i64, want: [i64; 5]| {
+        c.int(&format!("{label} visits"), got.visits, visits);
+        for ((kind, value), (g, w)) in goals.iter().zip(got.converted.iter().zip(want)) {
+            c.int(&format!("{label} {} {value}", kind.as_str()), *g, w);
+        }
+    };
+
+    // Jan 14–15: visits A1 A2 B1 C1 D1 E1 F1 (Jan 14) + G1 G2 H1 I1 J1 M1
+    // L1 K1 A3 (Jan 15) = 16, as in the summary.
+    // signup: C1, H1 = 2. download: A1, E1, J1 = 3.
+    // /docs (exact): A1 (viewed it twice, counts once), A2, D1, G1, J1, A3
+    // = 6; I1 saw only /docs/install and B1, G2 only /docs/api: not
+    // counted. /pricing: A1 D1 H1 M1 K1 = 5. An event never recorded: 0.
+    let span = days(&f.site, jan(14), jan(15));
+    check(&mut c, "Jan14-15", run(span, &[]), 16, [2, 3, 6, 5, 0]);
+
+    // source:is:newsletter: D1 J1 M1 = 3 visits. signup 0, download J1 = 1,
+    // /docs D1 J1 = 2, /pricing D1 M1 = 2.
+    check(&mut c, "newsletter", run(span, &["source:is:newsletter"]), 3, [0, 1, 2, 2, 0]);
+
+    // page:is:/pricing selects visits A1 D1 H1 M1 K1 = 5, judged whole: A1's
+    // download was on /docs/install (a hit the page filter leaves out of
+    // page-view counts) and still converts. signup H1 = 1, download A1 = 1,
+    // /docs A1 D1 = 2, /pricing all 5.
+    check(&mut c, "page:is:/pricing", run(span, &["page:is:/pricing"]), 5, [1, 1, 2, 5, 0]);
+
+    // Jan 14 alone: 7 visits; signup C1, download A1 E1, /docs A1 A2 D1,
+    // /pricing A1 D1.
+    check(&mut c, "Jan14", run(days(&f.site, jan(14), jan(14)), &[]), 7, [1, 2, 3, 2, 0]);
+
+    // A day without data: 0 of 0.
+    check(&mut c, "Jan20", run(days(&f.site, jan(20), jan(20)), &[]), 0, [0; 5]);
+
+    // The denominator is the summary's visit count.
+    let s = summary(&f, &query(span, None, &["source:is:newsletter"]));
+    c.num("newsletter summary visits", s.visits.value, 3.);
+    c.finish("goal_conversions");
+}
+
+#[test]
 fn trending_sources() {
     let f = fixture();
     let mut c = Check::default();

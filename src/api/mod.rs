@@ -11,6 +11,7 @@
 pub mod account;
 pub mod count;
 pub mod export;
+pub mod goals;
 pub mod instance;
 pub mod share;
 pub mod sites;
@@ -571,6 +572,7 @@ pub fn routes(state: ApiState) -> (axum::Router, utoipa::openapi::OpenApi) {
         .merge(users::routes())
         .merge(sites::routes())
         .merge(stats::routes())
+        .merge(goals::routes())
         .merge(tokens::routes())
         .merge(count::routes())
         .merge(instance::routes())
@@ -602,6 +604,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         .merge(users::routes())
         .merge(sites::routes())
         .merge(stats::routes())
+        .merge(goals::routes())
         .merge(tokens::routes())
         .merge(count::routes())
         .merge(instance::routes())

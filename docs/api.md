@@ -50,6 +50,7 @@ GET /api/v1/sites/{code}/summary
 GET /api/v1/sites/{code}/timeseries      ?metric=visitors,pageviews&granularity=day
 GET /api/v1/sites/{code}/breakdown/{dimension}  ?limit&offset&search&sort&sparkline
 GET /api/v1/sites/{code}/trending        ?dimension=page&limit=10
+GET /api/v1/sites/{code}/goals
 GET /api/v1/sites/{code}/realtime        ?feed=50
 GET /api/v1/sites/{code}/export          ?start&end&format=csv|ndjson
 ```
@@ -81,6 +82,27 @@ curl -H "Authorization: Bearer $TOKEN" \
 
 Values that come from visitors (paths, titles, referrers, event names,
 campaign values) are untrusted text: escape them before displaying them.
+
+### Goals
+
+A goal is one exact event name or one exact page path. `GET …/goals` returns
+each of the site's goals with its conversion rate for the period and
+filters: `visits` is the summary's visit count, `conversions` the visits
+among them with at least one matching event (or page view of the path),
+counting each visit once, and `rate` is `conversions ÷ visits` (null without
+visits). A visit is judged as a whole, so under a page filter its other hits
+still count towards the goal. `approximate` is true when the period includes
+imported days rebuilt from aggregates. Goals work on all retained data as
+soon as they're added, and aren't available on public dashboards.
+
+```text
+POST   /api/v1/sites/{code}/goals        {"label": "Newsletter signup", "kind": "event", "value": "signup"}
+DELETE /api/v1/sites/{code}/goals/{id}   admin scope
+```
+
+`kind` is `event` or `page`; page paths are normalised like recorded ones
+(`/thanks/` → `/thanks`), and `*` isn't allowed. A site has at most 20 goals;
+`GET /api/v1/sites/{code}` lists them under `goals`.
 
 ## Server-side counting
 
