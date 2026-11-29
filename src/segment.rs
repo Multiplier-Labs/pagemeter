@@ -832,4 +832,34 @@ mod tests {
             .unwrap();
         assert_eq!(n, 0);
     }
+
+    #[test]
+    fn recorder_bounds_visitor_state() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let site = crate::sites::create(
+            &conn,
+            "cap",
+            &crate::sites::SiteChanges {
+                add_domains: vec!["cap.example".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let t = 20_454 * DAY;
+        let mut rec = crate::record::Recorder::with_max_visitors(3);
+        // Five visitors at once: three are kept, two are recorded without
+        // state; every hit is still stored.
+        let hits: Vec<_> = (1..=5u8)
+            .map(|v| hit(site, t + i64::from(v), v, "/"))
+            .collect();
+        rec.record(&conn, &hits).unwrap();
+        assert_eq!(rec.visitors(), 3);
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM hits", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 5);
+        // An hour later their visits are over: new visitors evict them.
+        rec.record(&conn, &[hit(site, t + 3600, 9, "/")]).unwrap();
+        assert_eq!(rec.visitors(), 1);
+    }
 }

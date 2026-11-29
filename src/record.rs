@@ -31,6 +31,10 @@ use crate::classify::Channel;
 use crate::model::{Kind, PendingHit};
 use crate::normalize::Campaign;
 
+/// Visitors kept in memory per UTC day, at most (roughly 75 MB at the cap;
+/// beyond it, new visitors' hits are recorded as visits of their own).
+pub const MAX_VISITORS: usize = 150_000;
+
 /// A gap longer than this ends a visit (§3).
 pub const VISIT_TIMEOUT: i64 = 30 * 60;
 /// A repeat of the same page within this many seconds is a reload (§4.7).
@@ -150,11 +154,21 @@ pub struct Recorder {
     /// Keep page views a visitor repeats within 10 s (imports: history
     /// must match the source exactly).
     keep_reloads: bool,
+    /// Override of [`MAX_VISITORS`] (tests).
+    max_visitors: Option<usize>,
 }
 
 impl Recorder {
     pub fn new() -> Recorder {
         Recorder::default()
+    }
+
+    /// A recorder keeping at most `n` visitors in memory (tests).
+    pub fn with_max_visitors(n: usize) -> Recorder {
+        Recorder {
+            max_visitors: Some(n),
+            ..Recorder::default()
+        }
     }
 
     /// A recorder that doesn't drop reloads, for importing history.
@@ -263,10 +277,28 @@ impl Recorder {
             self.epoch = hit.epoch;
             self.visitors.clear();
         }
+        let max = self.max_visitors.unwrap_or(MAX_VISITORS);
+        let new_visitor = !self.visitors.contains_key(&hit.visitor);
+        if new_visitor && self.visitors.len() >= max {
+            // Bound memory (a flood of user agents from one IP makes a new
+            // visitor per request): forget visitors with no visit in
+            // progress. Should they come back today, they count again.
+            self.visitors.retain(|_, v| {
+                v.visit
+                    .as_ref()
+                    .is_some_and(|visit| hit.ts - visit.last_ts <= VISIT_TIMEOUT)
+            });
+        }
+        // Still full: record the hit without keeping state (its own visit).
+        let mut overflow = Visitor::default();
+        let keep = !new_visitor || self.visitors.len() < max;
         let d = &mut self.dicts;
         let path_id = intern_path(conn, d, hit)?;
-        let new_visitor = !self.visitors.contains_key(&hit.visitor);
-        let visitor = self.visitors.entry(hit.visitor).or_default();
+        let visitor = if keep {
+            self.visitors.entry(hit.visitor).or_default()
+        } else {
+            &mut overflow
+        };
 
         let continues = visitor.visit.as_ref().is_some_and(|v| {
             v.site_id == hit.site_id && (hit.ts - v.last_ts).abs() <= VISIT_TIMEOUT

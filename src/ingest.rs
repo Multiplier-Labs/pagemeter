@@ -177,6 +177,15 @@ struct RateLimiter {
 
 impl RateLimiter {
     fn allow(&self, ip: IpAddr, now: i64) -> bool {
+        // IPv6 by /64: one subscriber usually holds a whole /64.
+        let ip = match canonical_ip(ip) {
+            IpAddr::V6(v6) => {
+                let mut o = v6.octets();
+                o[8..].fill(0);
+                IpAddr::V6(std::net::Ipv6Addr::from(o))
+            }
+            v4 => v4,
+        };
         let minute = now.div_euclid(60);
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.0 != minute {

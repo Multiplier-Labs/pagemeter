@@ -85,6 +85,9 @@ pub enum Command {
         /// users.
         #[arg(long, env = "PAGEMETER_URL")]
         url: Option<String>,
+        /// Allow user lines that create owners.
+        #[arg(long)]
+        allow_owner: bool,
     },
     /// Copy the database to FILE with SQLite's online backup API.
     Backup {
@@ -432,11 +435,22 @@ fn run(cli: Cli) -> Result<(), crate::server::BoxError> {
             Ok(())
         }
         Command::Bench(args) => crate::bench::run(args),
-        Command::Import { site, file, url } => {
+        Command::Import {
+            site,
+            file,
+            url,
+            allow_owner,
+        } => {
             let conn = crate::db::open(&cli.db)?;
             let site =
                 crate::sites::find(&conn, &site)?.ok_or_else(|| format!("no site {site:?}"))?;
-            let r = crate::import::import(&conn, &site, &file, |n| eprint!("\rimported {n} rows"))?;
+            let r = crate::import::import(
+                &conn,
+                &site,
+                &file,
+                &crate::import::Options { allow_owner },
+                |n| eprint!("\rimported {n} rows"),
+            )?;
             eprintln!();
             if r.already_imported {
                 println!(

@@ -187,7 +187,8 @@ fn export_then_import_round_trips_exactly() {
     assert!(rows > 80);
 
     let (b, site_b) = new_db(&dir, "b.db");
-    let report = pagemeter::import::import(&b, &site_b, &file, |_| {}).unwrap();
+    let report =
+        pagemeter::import::import(&b, &site_b, &file, &Default::default(), |_| {}).unwrap();
     assert_eq!(report.rows, rows);
     assert_eq!(report.per_day.len(), 3);
     assert_eq!(
@@ -197,7 +198,7 @@ fn export_then_import_round_trips_exactly() {
     );
 
     // Idempotent: the same file again does nothing.
-    let again = pagemeter::import::import(&b, &site_b, &file, |_| {}).unwrap();
+    let again = pagemeter::import::import(&b, &site_b, &file, &Default::default(), |_| {}).unwrap();
     assert!(again.already_imported);
     assert_eq!(all_numbers(&a, &site_a), all_numbers(&b, &site_b));
 }
@@ -235,7 +236,7 @@ fn raw_rows_users_and_resume() {
             serde_json::json!({"ts": ts(86_400 + 100), "kind": "pageview", "path": "/e", "group": "g3", "approx": true, "country": "ee"}),
         ],
     );
-    let r = pagemeter::import::import(&conn, &site, &file, |_| {}).unwrap();
+    let r = pagemeter::import::import(&conn, &site, &file, &Default::default(), |_| {}).unwrap();
     assert_eq!(r.rows, 7);
     assert_eq!(r.users.len(), 1);
     assert_eq!(r.users[0].0, "old@example.com");
@@ -308,7 +309,7 @@ fn raw_rows_users_and_resume() {
             serde_json::json!({"ts": ts(3 * 86_400 + 20), "kind": "pageview", "path": "/z", "group": "r"}),
         ],
     );
-    let r2 = pagemeter::import::import(&conn, &site, &file2, |_| {}).unwrap();
+    let r2 = pagemeter::import::import(&conn, &site, &file2, &Default::default(), |_| {}).unwrap();
     assert_eq!(r2.rows, 3);
     conn.execute(
         "UPDATE imports SET finished_at = NULL, lines_done = 2 WHERE file_name = 'raw2.ndjson'",
@@ -325,9 +326,22 @@ fn raw_rows_users_and_resume() {
         [DAY0 + 3 * 86_400],
     )
     .unwrap();
-    let r3 = pagemeter::import::import(&conn, &site, &file2, |_| {}).unwrap();
+    let r3 = pagemeter::import::import(&conn, &site, &file2, &Default::default(), |_| {}).unwrap();
     assert_eq!(r3.resumed_after, 2);
     assert_eq!(r3.rows, 1, "only the line after the committed ones");
+
+    // Owner accounts need --allow-owner.
+    let owners = dir.path().join("owners.ndjson");
+    write_lines(
+        &owners,
+        &[serde_json::json!({"type": "user", "email": "boss@example.com", "role": "owner"})],
+    );
+    let e =
+        pagemeter::import::import(&conn, &site, &owners, &Default::default(), |_| {}).unwrap_err();
+    assert!(e.to_string().contains("--allow-owner"), "{e}");
+    let opts = pagemeter::import::Options { allow_owner: true };
+    let r = pagemeter::import::import(&conn, &site, &owners, &opts, |_| {}).unwrap();
+    assert_eq!(r.users.len(), 1);
 
     // Errors name the line.
     let bad = dir.path().join("bad.ndjson");
@@ -335,11 +349,11 @@ fn raw_rows_users_and_resume() {
         &bad,
         &[serde_json::json!({"ts": "yesterday", "kind": "pageview", "path": "/"})],
     );
-    let e = pagemeter::import::import(&conn, &site, &bad, |_| {})
+    let e = pagemeter::import::import(&conn, &site, &bad, &Default::default(), |_| {})
         .unwrap_err()
         .to_string();
     assert!(e.starts_with("line 1:"), "{e}");
     let newer = dir.path().join("newer.ndjson");
     write_lines(&newer, &[serde_json::json!({"format_version": 99})]);
-    assert!(pagemeter::import::import(&conn, &site, &newer, |_| {}).is_err());
+    assert!(pagemeter::import::import(&conn, &site, &newer, &Default::default(), |_| {}).is_err());
 }

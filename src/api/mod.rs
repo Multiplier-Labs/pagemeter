@@ -312,36 +312,56 @@ where
 // ---------------------------------------------------------------------------
 // Rate limits for sign-in and second factor (§10)
 
-/// Fixed windows kept in memory.
+/// Fixed windows kept in memory: key → (window start, count, window length).
 #[derive(Debug, Default)]
 pub struct Limits {
-    windows: Mutex<HashMap<String, (i64, u32)>>,
+    windows: Mutex<HashMap<String, (i64, u32, i64)>>,
 }
 
-/// Sign-in attempts per IP per 10 minutes, and per IP and account.
+/// Sign-in attempts per IP per 10 minutes, per IP and account, and per
+/// account across all IPs (slows distributed guessing).
 pub const LOGIN_PER_IP: u32 = 30;
 pub const LOGIN_PER_ACCOUNT: u32 = 10;
+pub const LOGIN_PER_ACCOUNT_ALL_IPS: u32 = 50;
 pub const LOGIN_WINDOW: i64 = 600;
+
+/// The rate-limit identity of an address: IPv4 as is, IPv6 by its /64
+/// (one subscriber usually holds a whole /64).
+pub fn ip_key(ip: IpAddr) -> String {
+    match crate::sites::canonical_ip(ip) {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+    }
+}
 
 impl Limits {
     /// Count an attempt under `key`; false if over `max` in the window.
     pub fn hit(&self, key: String, max: u32, window: i64, now: i64) -> bool {
-        let mut w = self.windows.lock().unwrap_or_else(|e| e.into_inner());
-        if w.len() > 50_000 {
-            w.retain(|_, (start, _)| now - *start < window);
-        }
-        let e = w.entry(key).or_insert((now, 0));
-        if now - e.0 >= window {
-            *e = (now, 0);
-        }
-        e.1 += 1;
-        e.1 <= max
+        self.increment(key, window, now) <= max
     }
 
-    pub fn count(&self, key: &str, window: i64, now: i64) -> u32 {
+    /// Count an attempt and return the count in the current window.
+    pub fn increment(&self, key: String, window: i64, now: i64) -> u32 {
+        let mut w = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        if w.len() > 50_000 {
+            // Each entry expires by its own window.
+            w.retain(|_, (start, _, len)| now - *start < *len);
+        }
+        let e = w.entry(key).or_insert((now, 0, window));
+        if now - e.0 >= e.2 {
+            *e = (now, 0, window);
+        }
+        e.1 = e.1.saturating_add(1);
+        e.1
+    }
+
+    pub fn count(&self, key: &str, now: i64) -> u32 {
         let w = self.windows.lock().unwrap_or_else(|e| e.into_inner());
         match w.get(key) {
-            Some((start, n)) if now - start < window => *n,
+            Some((start, n, len)) if now - start < *len => *n,
             _ => 0,
         }
     }
@@ -591,4 +611,39 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         .nest("/api/v1", api)
         .split_for_parts();
     doc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ipv6_is_limited_by_64() {
+        let a: IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();
+        let b: IpAddr = "2001:db8:1:2:bbbb::9".parse().unwrap();
+        let c: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        assert_eq!(ip_key(a), ip_key(b));
+        assert_ne!(ip_key(a), ip_key(c));
+        assert_eq!(ip_key("203.0.113.9".parse().unwrap()), "203.0.113.9");
+        assert_eq!(ip_key("::ffff:203.0.113.9".parse().unwrap()), "203.0.113.9");
+    }
+
+    #[test]
+    fn windows_expire_by_their_own_length() {
+        let l = Limits::default();
+        assert!(l.hit("login:x".into(), 2, 600, 0));
+        assert!(l.hit("login:x".into(), 2, 600, 10));
+        assert!(!l.hit("login:x".into(), 2, 600, 20));
+        // Fill the map so a prune runs with a short window: the 10-minute
+        // entry must survive it.
+        for i in 0..50_001 {
+            l.hit(format!("share:{i}"), 10, 60, 100);
+        }
+        assert!(!l.hit("login:x".into(), 2, 600, 200), "still limited");
+        assert!(l.hit("login:x".into(), 2, 600, 700), "new window");
+        assert_eq!(l.increment("k".into(), 60, 0), 1);
+        assert_eq!(l.increment("k".into(), 60, 1), 2);
+        assert_eq!(l.count("k", 1), 2);
+        assert_eq!(l.count("k", 61), 0);
+    }
 }

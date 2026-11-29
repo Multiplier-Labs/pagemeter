@@ -34,8 +34,12 @@ pub fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(realtime))
 }
 
-/// Requests per minute per IP to public dashboards.
+/// Requests per minute per IP (IPv6: per /64) to public dashboards.
 const PUBLIC_PER_MINUTE: u32 = 240;
+/// Rows per breakdown request on public dashboards.
+const PUBLIC_MAX_LIMIT: usize = 100;
+/// Longest period a public dashboard query may span, in days.
+const PUBLIC_MAX_DAYS: i64 = 3 * 366;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SharedSite {
@@ -58,10 +62,12 @@ async fn public_site(
 ) -> ApiResult<Site> {
     let ip = super::client_ip(s, headers, peer);
     let now = jiff::Timestamp::now().as_second();
-    if !s
-        .limits
-        .hit(format!("share:{ip}"), PUBLIC_PER_MINUTE, 60, now)
-    {
+    if !s.limits.hit(
+        format!("share:{}", super::ip_key(ip)),
+        PUBLIC_PER_MINUTE,
+        60,
+        now,
+    ) {
         return Err(ApiError::too_many(60));
     }
     let site = s
@@ -69,7 +75,7 @@ async fn public_site(
         .sites
         .all()
         .into_iter()
-        .find(|site| site.public_slug.as_deref() == Some(slug.as_str()))
+        .find(|site| site.enabled && site.public_slug.as_deref() == Some(slug.as_str()))
         .ok_or_else(|| ApiError::not_found("dashboard"))?;
     Ok((*site).clone())
 }
@@ -152,6 +158,11 @@ where
         .run(move |conn| {
             let sref = SiteRef::new(site.id, &site.timezone)?;
             let (q, info) = resolve_query(conn, &sref, &site.timezone, &params)?;
+            if q.range.days() > PUBLIC_MAX_DAYS {
+                return Err(ApiError::bad_request(
+                    "public dashboards show at most three years at a time",
+                ));
+            }
             f(conn, &site, &sref, q, info, &params)
         })
         .await
@@ -243,7 +254,10 @@ async fn breakdown(
             raw,
             Some(d),
             move |conn, site, sref, q, info, params| {
-                let opts = breakdown_options(params)?;
+                let mut opts = breakdown_options(params)?;
+                // Public dashboards are unauthenticated: keep queries cheap.
+                opts.limit = opts.limit.min(PUBLIC_MAX_LIMIT);
+                opts.sparkline &= q.range.days() <= 92;
                 Ok(BreakdownResponse {
                     site: site.code.clone(),
                     filters: q.filters.iter().map(|f| f.to_string()).collect(),

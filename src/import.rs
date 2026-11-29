@@ -306,10 +306,19 @@ type Pending = (usize, PendingHit, Option<(u8, u8)>);
 
 /// Import `file` into `site`. `progress` is called after each batch with
 /// the number of rows so far.
+/// Import options.
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// Allow user lines with the `owner` role (refused otherwise, so a file
+    /// can't silently add owners).
+    pub allow_owner: bool,
+}
+
 pub fn import(
     conn: &Connection,
     site: &Site,
     file: &Path,
+    opts: &Options,
     mut progress: impl FnMut(u64),
 ) -> Result<Report, Error> {
     let hash = {
@@ -443,6 +452,14 @@ pub fn import(
             let email =
                 nonempty(&l.email).ok_or_else(|| Error::Line(n, "a user needs an email".into()))?;
             let role: Role = l.role.as_deref().unwrap_or("viewer").parse()?;
+            if role == Role::Owner && !opts.allow_owner {
+                return Err(Error::Line(
+                    n,
+                    format!(
+                        "{email} would become an owner; pass --allow-owner to allow owner accounts"
+                    ),
+                ));
+            }
             if accounts::find_user(conn, &email)?.is_some() {
                 report.users_existing.push(email);
             } else {

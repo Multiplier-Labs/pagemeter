@@ -78,3 +78,28 @@ All notable changes to this project are documented here. The format follows
   PRIVACY.md, SECURITY.md, docs for tracking, API and CLI.
 - Release workflow: reproducible static musl binaries for x86_64 and
   aarch64 with checksums, multi-arch image, SBOM.
+
+### Security
+
+Fixes from the pre-1.0 security review:
+
+- Password hashing runs on two dedicated threads, bounding memory under
+  bursts of sign-in attempts (30 parallel attempts used to take 600 MB).
+- Public dashboards: hidden referrer URLs could be probed with a filter
+  that had leading spaces; breakdowns are capped at 100 rows, sparklines at
+  92 days and periods at three years; disabled sites aren't served.
+- A token made by an expiring admin token can't outlive it.
+- With `--trust-proxy`, the client IP comes from the last entry of the last
+  `X-Forwarded-For` header.
+- Rate limits treat an IPv6 /64 as one client; sign-in also has a
+  per-account limit across all IPs; limit windows expire by their own
+  length.
+- Second-factor checks count the attempt before checking, and a TOTP code
+  is accepted once even under concurrent requests.
+- Sessions waiting for the second factor expire after 10 minutes; a new
+  password revokes trusted browsers.
+- Visitor state in memory is capped (150,000 per day).
+- Importing owner accounts needs `--allow-owner`.
+- The counting API answers unknown and inaccessible sites alike.
+- CSV export neutralises formulas after leading spaces or newlines and
+  with full-width signs.

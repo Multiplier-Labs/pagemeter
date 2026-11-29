@@ -173,7 +173,10 @@ pub const CSV_COLUMNS: [&str; 27] = [
 /// A CSV cell; text that a spreadsheet would treat as a formula is prefixed
 /// with `'` (§10: exports neutralise formulas in untrusted fields).
 pub fn csv_cell(s: &str) -> String {
-    let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+    // Leading whitespace is skipped by some spreadsheets, and full-width
+    // signs are read as their ASCII forms.
+    let first = s.trim_start_matches([' ', '\n']).chars().next();
+    let s = if first.is_some_and(|c| "=+-@\t\r＝＋－＠".contains(c)) {
         format!("'{s}")
     } else {
         s.to_string()

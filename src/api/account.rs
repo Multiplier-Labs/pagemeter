@@ -126,10 +126,12 @@ async fn setup(
 ) -> ApiResult<Response> {
     let ip = super::client_ip(&s, &headers, peer);
     let now = accounts::now();
-    if !s
-        .limits
-        .hit(format!("setup:{ip}"), LOGIN_PER_ACCOUNT, LOGIN_WINDOW, now)
-    {
+    if !s.limits.hit(
+        format!("setup:{}", super::ip_key(ip)),
+        LOGIN_PER_ACCOUNT,
+        LOGIN_WINDOW,
+        now,
+    ) {
         return Err(ApiError::too_many(LOGIN_WINDOW));
     }
     let db = s.pool.path().to_owned();
@@ -194,12 +196,19 @@ async fn login(
     let ip = super::client_ip(&s, &headers, peer);
     let now = accounts::now();
     let email_key = req.email.trim().to_lowercase();
+    let ipk = super::ip_key(ip);
     if !s
         .limits
-        .hit(format!("login-ip:{ip}"), LOGIN_PER_IP, LOGIN_WINDOW, now)
+        .hit(format!("login-ip:{ipk}"), LOGIN_PER_IP, LOGIN_WINDOW, now)
         || !s.limits.hit(
-            format!("login:{ip}:{email_key}"),
+            format!("login:{ipk}:{email_key}"),
             LOGIN_PER_ACCOUNT,
+            LOGIN_WINDOW,
+            now,
+        )
+        || !s.limits.hit(
+            format!("login-account:{email_key}"),
+            super::LOGIN_PER_ACCOUNT_ALL_IPS,
             LOGIN_WINDOW,
             now,
         )
@@ -278,16 +287,14 @@ async fn login_2fa(
                     "missing or invalid CSRF token",
                 ));
             }
+            // Count the attempt before checking, so parallel attempts can't
+            // all see the same failure count; success clears it.
             let key = format!("2fa:{}", session.user_id);
-            let failures = limits.count(&key, accounts::MFA_LOCK_SECONDS, now);
-            match accounts::check_second_factor(conn, session.user_id, &req.code, now, failures) {
+            let attempt = limits.increment(key.clone(), accounts::MFA_LOCK_SECONDS, now);
+            match accounts::check_second_factor(conn, session.user_id, &req.code, now, attempt - 1)
+            {
                 Ok(()) => limits.clear(&key),
-                Err(e) => {
-                    if matches!(e, AccountError::Rejected) {
-                        limits.hit(key, u32::MAX, accounts::MFA_LOCK_SECONDS, now);
-                    }
-                    return Err(e.into());
-                }
+                Err(e) => return Err(e.into()),
             }
             accounts::complete_mfa(conn, session.id)?;
             let trust = if req.trust_browser {

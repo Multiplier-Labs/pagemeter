@@ -12,6 +12,8 @@ use crate::auth::{password, token, totp};
 
 /// Sessions last 30 days from their last use.
 pub const SESSION_TTL: i64 = 30 * 86_400;
+/// A sign-in waiting for the second factor must finish within this time.
+pub const PENDING_TTL: i64 = 10 * 60;
 /// Sliding expiry is refreshed at most this often.
 const SESSION_TOUCH: i64 = 3600;
 /// "Trust this browser" lasts 30 days.
@@ -338,6 +340,8 @@ pub fn set_password(
         "DELETE FROM sessions WHERE user_id = ? AND id IS NOT ?",
         params![user_id, keep],
     )?;
+    // A new password also ends "trust this browser".
+    tx.execute("DELETE FROM trusted_browsers WHERE user_id = ?", [user_id])?;
     tx.commit()?;
     Ok(())
 }
@@ -509,11 +513,17 @@ pub fn check_second_factor(
         && code_digits.len() == totp::DIGITS as usize
         && let Some(step) = totp::verify(secret, &code_digits, at, last_step)
     {
-        conn.execute(
-            "UPDATE users SET totp_last_step = ? WHERE id = ?",
+        // Conditional, so two requests racing with the same code can't
+        // both succeed (each code is accepted once).
+        let n = conn.execute(
+            "UPDATE users SET totp_last_step = ?1 WHERE id = ?2
+               AND (totp_last_step IS NULL OR totp_last_step < ?1)",
             params![step, user_id],
         )?;
-        return Ok(());
+        if n == 1 {
+            return Ok(());
+        }
+        return Err(AccountError::Rejected);
     }
     let h = token::hash_token(&token::normalize_recovery_code(code));
     let used = conn.execute(
@@ -607,7 +617,8 @@ pub fn lookup_session(conn: &Connection, secret: &str, at: i64) -> Result<Option
         .query_row([token::hash_token(secret)], session_from_row)
         .optional()?;
     let Some(mut s) = s else { return Ok(None) };
-    if s.expires_at <= at {
+    // A session waiting for the second factor lasts 10 minutes.
+    if s.expires_at <= at || (s.mfa_pending && at - s.created_at > PENDING_TTL) {
         conn.execute("DELETE FROM sessions WHERE id = ?", [s.id])?;
         return Ok(None);
     }

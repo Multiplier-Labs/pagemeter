@@ -88,14 +88,16 @@ async fn count_events(
     let mut errors = Vec::new();
     for (index, e) in req.events.into_iter().enumerate() {
         let mut fail = |error: String| errors.push(EventError { index, error });
-        let Some(site) = s.ingestor.sites.get(&e.site) else {
-            fail("unknown site".into());
+        // One message for both, so a token can't probe which sites exist.
+        if !s
+            .ingestor
+            .sites
+            .get(&e.site)
+            .is_some_and(|site| p.can_count(site.id))
+        {
+            fail("unknown site, or this token can't count for it".into());
             continue;
         };
-        if !p.can_count(site.id) {
-            fail("this token can't count for that site".into());
-            continue;
-        }
         let kind = match e.kind.as_str() {
             "pageview" => Kind::Pageview,
             "event" => Kind::Event,
