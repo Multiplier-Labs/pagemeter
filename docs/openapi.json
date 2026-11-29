@@ -1823,6 +1823,78 @@
         ]
       }
     },
+    "/api/v1/sites/{code}/export": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Every stored page view and event of the site, one per row, with every\nfield (docs/data-format.md). CSV cells that look like spreadsheet\nformulas are prefixed with `'`.",
+        "operationId": "export",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "description": "First day to include (YYYY-MM-DD, site time zone); default: all.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "Last day to include (inclusive).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "`csv` (default) or `ndjson`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV or NDJSON",
+            "content": {
+              "text/csv": {}
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/sites/{code}/realtime": {
       "get": {
         "tags": [

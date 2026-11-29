@@ -43,7 +43,7 @@ export function renderList(ctx) {
       h('div', { class: 'grow' }, title('Sites')),
       manage ? link('/settings/sites/new', 'Add a site', { class: 'btn primary' }) : null),
     ctx.sites.length
-      ? h('div', { class: 'card table-scroll' },
+      ? h('div', { class: 'card table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Scrollable table' },
         h('table', { class: 'data' },
           h('caption', { class: 'sr-only', text: 'Sites' }),
           h('thead', {}, h('tr', {}, ['Name', 'Code', 'Domains', 'Time zone', 'Data'].map((t) => h('th', { scope: 'col', text: t })))),

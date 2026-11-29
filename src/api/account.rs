@@ -401,6 +401,19 @@ async fn accept_invite(
     ))
 }
 
+/// A wrong password while signed in (confirming a change) is a validation
+/// error, not "unauthenticated": the session is still valid.
+fn wrong_password(e: AccountError) -> ApiError {
+    match e {
+        AccountError::Rejected => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "wrong-password",
+            "the password isn't right",
+        ),
+        e => e.into(),
+    }
+}
+
 fn session_user(p: Principal) -> ApiResult<(User, Session)> {
     match p {
         Principal::User { user, session } => Ok((user, session)),
@@ -471,7 +484,8 @@ async fn change_password(
     let (user, session) = session_user(p)?;
     s.pool
         .run(move |conn| {
-            accounts::verify_current_password(conn, user.id, &req.current_password)?;
+            accounts::verify_current_password(conn, user.id, &req.current_password)
+                .map_err(wrong_password)?;
             Ok(accounts::set_password(
                 conn,
                 user.id,
@@ -572,7 +586,16 @@ async fn totp_enable(
     let now = accounts::now();
     let codes = s
         .pool
-        .run(move |conn| Ok(accounts::totp_enable(conn, user.id, &req.code, now)?))
+        .run(move |conn| {
+            accounts::totp_enable(conn, user.id, &req.code, now).map_err(|e| match e {
+                AccountError::Rejected => ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid-code",
+                    "that code isn't right; check that your device's clock is correct",
+                ),
+                e => e.into(),
+            })
+        })
         .await?;
     Ok(Json(RecoveryCodes {
         recovery_codes: codes,
@@ -595,7 +618,8 @@ async fn totp_disable(
     let (user, _) = session_user(p)?;
     s.pool
         .run(move |conn| {
-            accounts::verify_current_password(conn, user.id, &req.password)?;
+            accounts::verify_current_password(conn, user.id, &req.password)
+                .map_err(wrong_password)?;
             Ok(accounts::totp_disable(conn, user.id)?)
         })
         .await?;
@@ -614,7 +638,8 @@ async fn recovery_codes(
     let codes = s
         .pool
         .run(move |conn| {
-            accounts::verify_current_password(conn, user.id, &req.password)?;
+            accounts::verify_current_password(conn, user.id, &req.password)
+                .map_err(wrong_password)?;
             Ok(accounts::regenerate_recovery_codes(conn, user.id)?)
         })
         .await?;

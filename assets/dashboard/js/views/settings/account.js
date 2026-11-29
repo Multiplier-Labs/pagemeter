@@ -168,7 +168,7 @@ async function sessions(ctx, rerender) {
   const list = await api('/me/sessions');
   const others = list.filter((s) => !s.current);
   return h('div', {},
-    h('div', { class: 'table-scroll' },
+    h('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Scrollable table' },
       h('table', { class: 'data' },
         h('caption', { class: 'sr-only', text: 'Sessions' }),
         h('thead', {}, h('tr', {}, ['Browser', 'Signed in', 'Last active', ''].map((t) => h('th', { scope: 'col', text: t })))),
@@ -197,7 +197,7 @@ async function sessions(ctx, rerender) {
 async function trusted(rerender) {
   const list = await api('/me/trusted-browsers');
   if (!list.length) return h('p', { class: 'muted', text: 'No trusted browsers. Choose "Trust this browser" when entering a code to skip two-factor for 30 days.' });
-  return h('div', { class: 'table-scroll' },
+  return h('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Scrollable table' },
     h('table', { class: 'data' },
       h('caption', { class: 'sr-only', text: 'Trusted browsers' }),
       h('thead', {}, h('tr', {}, ['Browser', 'Trusted since', 'Until', ''].map((t) => h('th', { scope: 'col', text: t })))),

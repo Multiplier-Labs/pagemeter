@@ -39,7 +39,7 @@ export function renderSnippet(ctx) {
       ctx.sites.map((s) => h('option', { value: s.code, selected: s.code === site.code, text: s.name }))))
     : null;
 
-  const table = (rows, caption) => h('div', { class: 'table-scroll' },
+  const table = (rows, caption) => h('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Scrollable table' },
     h('table', { class: 'data' },
       h('caption', { class: 'sr-only', text: caption }),
       h('thead', {}, h('tr', {}, h('th', { scope: 'col', text: 'Code' }), h('th', { scope: 'col', text: 'What it does' }))),

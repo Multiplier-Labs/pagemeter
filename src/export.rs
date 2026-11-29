@@ -196,15 +196,15 @@ fn pairs(
     site_id: Option<i64>,
 ) -> rusqlite::Result<HashMap<u32, (String, String)>> {
     let mut stmt = conn.prepare(sql)?;
-    let map = match site_id {
+    let map: HashMap<u32, (String, String)> = match site_id {
         Some(id) => stmt
             .query_map([id], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
-            .collect(),
+            .collect::<rusqlite::Result<_>>()?,
         None => stmt
             .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
-            .collect(),
+            .collect::<rusqlite::Result<_>>()?,
     };
-    map
+    Ok(map)
 }
 
 impl Names {

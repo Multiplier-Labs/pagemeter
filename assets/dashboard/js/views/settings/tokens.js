@@ -67,7 +67,7 @@ function createForm(ctx, rerender) {
 
 function tokensTable(tokens, rerender) {
   if (!tokens.length) return h('p', { class: 'muted', text: 'No tokens yet.' });
-  return h('div', { class: 'table-scroll' },
+  return h('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Scrollable table' },
     h('table', { class: 'data' },
       h('caption', { class: 'sr-only', text: 'API tokens' }),
       h('thead', {}, h('tr', {}, ['Name', 'Token', 'Scopes', 'Sites', 'Created', 'Expires', 'Last used', ''].map((t) => h('th', { scope: 'col', text: t })))),

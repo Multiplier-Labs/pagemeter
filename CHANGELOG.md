@@ -51,3 +51,17 @@ All notable changes to this project are documented here. The format follows
   `token create|list|revoke`.
 - Security headers: CSP with `frame-ancestors 'none'`, nosniff,
   `Referrer-Policy: same-origin`.
+- M4: the dashboard, embedded in the binary with no build step: overview
+  (period picker, comparison, filter chips, metric cards, accessible SVG
+  chart with a table view, panels with tabs, sparklines, "Show all" with
+  search, pagination and CSV), live view, settings (sites, tracking
+  snippet, users and invitations, API tokens, account security with TOTP
+  QR enrolment), sign-in, setup and invitation pages, light/dark/auto
+  themes. Same look as 0.x, rebuilt from screenshots.
+- Public dashboards at `/share/<slug>` (revocable; live feed and referrer
+  URLs only if enabled).
+- Accessibility: axe-core (WCAG 2.0–2.2 A/AA) checks of every page at
+  1280 px and 360 px in both themes, colour-token contrast checks, page
+  weight budget.
+- Export: CSV and NDJSON (`GET /api/v1/sites/{code}/export`, `pagemeter
+  export`), format version 1, spreadsheet formulas neutralised.

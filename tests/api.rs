@@ -381,9 +381,11 @@ async fn enable_2fa(b: &mut Browser) -> (Authenticator, Vec<String>) {
             .starts_with("otpauth://totp/")
     );
     let mut auth = Authenticator::new(&secret);
+    // A wrong code while signed in is a validation error (422), not 401:
+    // the session is fine and the dashboard must not sign the user out.
     b.post("/api/v1/me/2fa/enable", json!({"code": "000000x"}))
         .await
-        .problem(401);
+        .problem(422);
     let codes = b
         .post("/api/v1/me/2fa/enable", json!({"code": auth.code().await}))
         .await
@@ -762,7 +764,7 @@ async fn two_factor_authentication() {
         json!({"password": "wrong password!"}),
     )
     .await
-    .problem(401);
+    .problem(422);
     let fresh = b
         .post(
             "/api/v1/me/2fa/recovery-codes",
@@ -779,7 +781,7 @@ async fn two_factor_authentication() {
         json!({"password": "wrong password!"}),
     )
     .await
-    .problem(401);
+    .problem(422);
     b.post("/api/v1/me/2fa/disable", json!({"password": PASSWORD}))
         .await
         .expect(204);
@@ -898,7 +900,7 @@ async fn sessions_and_password_changes() {
         json!({"current_password": "wrong password!", "new_password": "another good passphrase"}),
     )
     .await
-    .problem(401);
+    .problem(422);
     a.post(
         "/api/v1/me/password",
         json!({"current_password": PASSWORD, "new_password": "short"}),

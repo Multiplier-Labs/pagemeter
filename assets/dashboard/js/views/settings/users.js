@@ -91,7 +91,7 @@ function usersTable(ctx, users, reload) {
             try { await api(`/users/${u.id}`, { method: 'DELETE' }); toast('User deleted'); reload(); } catch (e) { toast(e.message); }
           }
         }, 'btn small danger')))));
-  return h('div', { class: 'table-scroll' },
+  return h('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Scrollable table' },
     h('table', { class: 'data' },
       h('caption', { class: 'sr-only', text: 'Users' }),
       h('thead', {}, h('tr', {}, ['User', 'Role', 'Sites', 'Two-factor', 'Status', 'Actions'].map((t) => h('th', { scope: 'col', text: t })))),
@@ -125,7 +125,7 @@ function inviteForm(ctx, reload) {
 
 function invitesTable(invites, reload) {
   if (!invites.length) return h('p', { class: 'muted', text: 'No pending invitations or password links.' });
-  return h('div', { class: 'table-scroll' },
+  return h('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Scrollable table' },
     h('table', { class: 'data' },
       h('caption', { class: 'sr-only', text: 'Pending invitations and password links' }),
       h('thead', {}, h('tr', {}, ['Email', 'Kind', 'Role', 'Expires', ''].map((t) => h('th', { scope: 'col', text: t })))),
