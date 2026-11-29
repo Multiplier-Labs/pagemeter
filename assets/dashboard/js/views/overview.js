@@ -343,7 +343,7 @@ export async function render(root, ctx) {
     if (chart) { chart.destroy(); chart = null; }
     if (st.table) {
       const withPrev = compareOn && points.some((p) => p.previousLabel);
-      mount(chartBody, h('div', { class: 'table-scroll' }, h('table', { class: 'data' },
+      mount(chartBody, h('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Scrollable table' }, h('table', { class: 'data' },
         h('caption', { class: 'sr-only', text: `${name} by ${series.granularity}` }),
         h('thead', {}, h('tr', {},
           h('th', { scope: 'col', text: 'Period' }), h('th', { scope: 'col', class: 'num', text: name }),
@@ -429,7 +429,7 @@ export async function render(root, ctx) {
     let search = '';
     let timer;
     const searchInput = h('input', { type: 'search', placeholder: 'Search', 'aria-label': `Search ${heading.toLowerCase()}` });
-    const tableWrap = h('div', { class: 'table-scroll' });
+    const tableWrap = h('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Scrollable table' });
     const pager = h('div', { class: 'row' });
     const csvBtn = h('button', { class: 'btn', type: 'button', text: 'Download CSV' });
     const dlg = dialog(heading, { footer: [csvBtn] });

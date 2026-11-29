@@ -70,19 +70,19 @@ enum Who {
 /// written in parallel). Flip them to `true` once merged, or run every
 /// page regardless with `PAGEMETER_A11Y_ALL=1`.
 const PAGES: &[(&str, Who, bool)] = &[
-    ("/login", Who::Anonymous, false),
-    ("/setup", Who::Fresh, false),
+    ("/login", Who::Anonymous, true),
+    ("/setup", Who::Fresh, true),
     ("/", Who::Owner, true),
     ("/?period=7d&filter=country:is:EE", Who::Owner, true),
-    ("/live", Who::Owner, false),
+    ("/live", Who::Owner, true),
     ("/settings/sites", Who::Owner, false),
     ("/settings/sites/{code}", Who::Owner, false),
     ("/settings/snippet", Who::Owner, false),
     ("/settings/users", Who::Owner, false),
     ("/settings/tokens", Who::Owner, false),
     ("/settings/account", Who::Owner, false),
-    ("/share/{slug}", Who::Anonymous, false),
-    ("/share/{slug}/live", Who::Anonymous, false),
+    ("/share/{slug}", Who::Anonymous, true),
+    ("/share/{slug}/live", Who::Anonymous, true),
 ];
 
 /// Viewports: desktop and the 360 px phone width (§9.3).

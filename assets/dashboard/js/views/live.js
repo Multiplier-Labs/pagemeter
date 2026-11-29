@@ -33,7 +33,7 @@ function bars(perMinute) {
 
 function feedTable(feed) {
   if (!feed.length) return h('p', { class: 'empty', text: 'No page views or events in the last 30 minutes.' });
-  return h('div', { class: 'table-scroll' },
+  return h('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Scrollable table' },
     h('table', { class: 'data' },
       h('caption', { class: 'sr-only', text: 'Latest page views and events' }),
       h('thead', {}, h('tr', {},
