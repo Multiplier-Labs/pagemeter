@@ -31,6 +31,9 @@ from any other analytics product.
   imported from the archived 0.x repository.
 - Brand assets (name, logos, icons, colours) belong to Multiplier Labs and
   carry over.
+- The dashboard keeps the visual look of 0.x. That look is taken only from
+  screenshots of the 0.x dashboard, never from its stylesheets, templates or
+  code; the 1.0 dashboard is written from scratch.
 - Third-party crates and libraries are fine. Their licences must be compatible
   with §0.2, which `cargo deny` checks in CI.
 
