@@ -1,0 +1,18 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!doctype html>
+<meta charset="utf-8">
+<title>SPA</title>
+<script defer data-site="test" data-local="on" src="/p.js"></script>
+<script>
+  const steps = [
+    () => history.pushState({}, '', '/spa/a'),
+    () => history.replaceState({ n: 1 }, '', '/spa/b'),
+    () => { location.hash = 'section' },
+    () => history.replaceState({ n: 2 }, '', '/spa/b#other'),
+    () => history.pushState({}, '', '/spa/b#third'),
+    () => { history.pushState({}, '', '/spa/c'); history.pushState({}, '', '/spa/d') },
+    () => history.pushState({}, '', '/spa/d?x=1'),
+    () => history.back(),
+  ]
+  addEventListener('load', () => steps.forEach((f, i) => setTimeout(f, 300 * (i + 1))))
+</script>

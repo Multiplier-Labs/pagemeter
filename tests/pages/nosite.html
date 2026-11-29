@@ -1,0 +1,8 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!doctype html>
+<meta charset="utf-8">
+<title>No site</title>
+<pre id="log"></pre>
+<script>console.warn = (...a) => { document.getElementById('log').textContent += 'warn:' + a.join(' ') + '\n' }</script>
+<script defer data-local="on" src="/p.js"></script>
+<script>addEventListener('load', () => { document.getElementById('log').textContent += 'api=' + typeof window.pagemeter + '\n' })</script>

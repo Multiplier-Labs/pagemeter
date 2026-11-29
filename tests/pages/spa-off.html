@@ -1,0 +1,6 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!doctype html>
+<meta charset="utf-8">
+<title>SPA off</title>
+<script defer data-site="test" data-local="on" data-spa="off" src="/p.js"></script>
+<script>addEventListener('load', () => setTimeout(() => history.pushState({}, '', '/spa/off'), 200))</script>

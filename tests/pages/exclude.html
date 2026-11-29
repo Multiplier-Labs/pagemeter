@@ -1,0 +1,13 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!doctype html>
+<meta charset="utf-8">
+<title>Exclude</title>
+<script defer data-site="test" data-local="on" data-exclude="/pages/excl*, /private/*" src="/p.js"></script>
+<script>
+  addEventListener('load', () => {
+    setTimeout(() => history.pushState({}, '', '/public/x'), 300)
+    setTimeout(() => history.pushState({}, '', '/private/y'), 600)
+    setTimeout(() => pagemeter.track('on-private'), 900)
+    setTimeout(() => pagemeter.track('elsewhere', { path: '/public/z' }), 1000)
+  })
+</script>

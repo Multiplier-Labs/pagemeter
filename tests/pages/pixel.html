@@ -1,0 +1,9 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!doctype html>
+<meta charset="utf-8">
+<title>Pixel fallback</title>
+<script>
+  Object.defineProperty(navigator, 'sendBeacon', { value: undefined })
+  window.fetch = undefined
+</script>
+<script defer data-site="test" data-local="on" src="/p.js"></script>
