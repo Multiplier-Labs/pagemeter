@@ -105,7 +105,7 @@ function header(active) {
       const n = r.realtime.live_visitors;
       online.lastChild.textContent = `${number(n)} online`;
       online.firstChild.classList.toggle('idle', n === 0);
-      online.setAttribute('aria-label', `${n} visitors online now. Open the live view`);
+      online.setAttribute('aria-label', `${number(n)} online: open the live view`);
     } catch (e) { /* ignore */ }
   };
   clearInterval(livePoll);

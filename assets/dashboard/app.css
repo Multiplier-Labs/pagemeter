@@ -7,7 +7,7 @@
   --card: #ffffff;
   --sunken: #f2f2ef;
   --border: #e2e2de;
-  --border-strong: #c9c9c4;
+  --border-strong: #8a8a85;
   --text: #1b1b1a;
   --muted: #5f5f5c;
   --accent: #2563c9;
@@ -32,7 +32,7 @@
     --card: #191919;
     --sunken: #141414;
     --border: #2b2b2b;
-    --border-strong: #444;
+    --border-strong: #6e6e6e;
     --text: #ececec;
     --muted: #a6a6a6;
     --accent: #5b9cf0;
@@ -55,7 +55,7 @@
   --card: #191919;
   --sunken: #141414;
   --border: #2b2b2b;
-  --border-strong: #444;
+  --border-strong: #6e6e6e;
   --text: #ececec;
   --muted: #a6a6a6;
   --accent: #5b9cf0;
@@ -171,7 +171,7 @@ input[type="number"], input:not([type]), select, textarea {
   border: 1px solid var(--border-strong); background: var(--card); width: 100%;
 }
 textarea { min-height: 80px; resize: vertical; }
-select { width: auto; padding-right: 28px; }
+select { width: auto; padding-right: 28px; min-height: 36px; }
 input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
 label { display: block; font-weight: 550; margin-bottom: 4px; }
 .field { margin-bottom: 14px; }
@@ -208,7 +208,7 @@ label { display: block; font-weight: 550; margin-bottom: 4px; }
 .card-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 8px; flex-wrap: wrap; }
 .card-head h2 { margin-right: auto; }
 
-.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border-bottom: 1px solid var(--border); }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); border-bottom: 1px solid var(--border); }
 .metric {
   position: relative; text-align: left; border: 0; border-right: 1px solid var(--border); background: transparent;
   padding: 18px 18px 16px; cursor: pointer; color: var(--text); min-width: 0;
@@ -219,8 +219,8 @@ label { display: block; font-weight: 550; margin-bottom: 4px; }
   content: ""; position: absolute; left: 18px; right: 18px; bottom: 0; height: 2px; background: var(--text);
 }
 .metric .label { color: var(--muted); font-size: 0.9rem; display: flex; align-items: center; gap: 6px; }
-.metric .value { font-size: 1.85rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; margin: 4px 0 2px; }
-.metric .delta { font-size: 0.85rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.metric .value { display: block; font-size: 1.75rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; margin: 4px 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.metric .delta { display: block; font-size: 0.82rem; color: var(--muted); overflow-wrap: anywhere; }
 .up { color: var(--positive); font-weight: 650; }
 .down { color: var(--negative); font-weight: 650; }
 @media (max-width: 640px) {
@@ -248,6 +248,7 @@ label { display: block; font-weight: 550; margin-bottom: 4px; }
 .chart .line.previous { stroke: var(--compare); stroke-width: 1.6; }
 .chart .area { fill: var(--accent-fill); stroke: none; }
 .chart .cursor { stroke: var(--border-strong); stroke-dasharray: 3 3; }
+.chart .off { display: none; }
 .chart .point { fill: var(--accent); }
 .chart .dotted { stroke-dasharray: 4 4; }
 .chart:focus-visible { outline: 2px solid var(--focus); }
