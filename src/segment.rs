@@ -756,9 +756,9 @@ mod tests {
 
     #[test]
     fn compaction_preserves_days_and_merges_late_rows() {
-        let mut conn = crate::db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         let site = crate::sites::create(
-            &mut conn,
+            &conn,
             "seg",
             &crate::sites::SiteChanges {
                 add_domains: vec!["seg.example".into()],

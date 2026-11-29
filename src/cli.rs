@@ -279,7 +279,7 @@ fn run(cli: Cli) -> Result<(), crate::server::BoxError> {
 }
 
 fn site_command(db: &std::path::Path, cmd: SiteCommand) -> Result<(), crate::server::BoxError> {
-    let mut conn = crate::db::open(db)?;
+    let conn = crate::db::open(db)?;
     match cmd {
         SiteCommand::Add {
             code,
@@ -295,7 +295,7 @@ fn site_command(db: &std::path::Path, cmd: SiteCommand) -> Result<(), crate::ser
                 ..Default::default()
             };
             settings.apply(&mut c);
-            sites::create(&mut conn, &code, &c)?;
+            sites::create(&conn, &code, &c)?;
             println!("added site {code}");
             println!(
                 "snippet: <script defer data-site=\"{code}\" src=\"https://YOUR-PAGEMETER-HOST/p.js\"></script>"
@@ -354,7 +354,7 @@ fn site_command(db: &std::path::Path, cmd: SiteCommand) -> Result<(), crate::ser
                 ..Default::default()
             };
             settings.apply(&mut c);
-            sites::update(&mut conn, &code, &c)?;
+            sites::update(&conn, &code, &c)?;
             println!("updated site {code}");
         }
         SiteCommand::Delete { code, yes } => {

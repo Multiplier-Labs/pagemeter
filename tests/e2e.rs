@@ -36,9 +36,9 @@ async fn hits_from_a_test_page_land_in_the_database_classified() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("e2e.db");
     {
-        let mut conn = pagemeter::db::open(&db).unwrap();
+        let conn = pagemeter::db::open(&db).unwrap();
         sites::create(
-            &mut conn,
+            &conn,
             "e2e",
             &SiteChanges {
                 add_domains: vec!["127.0.0.1".into()],

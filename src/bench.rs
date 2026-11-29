@@ -372,9 +372,9 @@ fn run_ingest(args: &BenchArgs) -> Result<Vec<String>, BoxError> {
         .tempdir()?;
     let db = dir.path().join("bench.db");
     {
-        let mut conn = crate::db::open(&db)?;
+        let conn = crate::db::open(&db)?;
         crate::sites::create(
-            &mut conn,
+            &conn,
             "bench",
             &crate::sites::SiteChanges {
                 name: Some("Bench".into()),

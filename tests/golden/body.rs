@@ -347,9 +347,8 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let mut conn = pagemeter::db::open(&dir.path().join("golden.db")).unwrap();
-    let id = sites::create(
-        &mut conn,
+    let conn = pagemeter::db::open(&dir.path().join("golden.db")).unwrap();
+    let id = sites::create(&conn,
         "golden",
         &SiteChanges {
             timezone: Some(TZ.into()),
@@ -358,8 +357,7 @@ fn fixture() -> Fixture {
         },
     )
     .unwrap();
-    let dst_id = sites::create(
-        &mut conn,
+    let dst_id = sites::create(&conn,
         "dst",
         &SiteChanges {
             timezone: Some(TZ.into()),

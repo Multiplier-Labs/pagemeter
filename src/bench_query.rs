@@ -300,11 +300,11 @@ pub fn run(args: &BenchArgs) -> Result<Vec<String>, BoxError> {
         .clone()
         .unwrap_or_else(|| tmp.path().join("query.db"));
     let reuse = path.exists();
-    let mut conn = crate::db::open(&path)?;
+    let conn = crate::db::open(&path)?;
     let site_id = match crate::sites::find(&conn, "qbench")? {
         Some(s) => s.id,
         None => crate::sites::create(
-            &mut conn,
+            &conn,
             "qbench",
             &crate::sites::SiteChanges {
                 timezone: Some(TZ.into()),

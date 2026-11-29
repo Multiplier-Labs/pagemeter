@@ -31,9 +31,9 @@ impl Harness {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("t.db");
         {
-            let mut conn = pagemeter::db::open(&db).unwrap();
+            let conn = pagemeter::db::open(&db).unwrap();
             sites::create(
-                &mut conn,
+                &conn,
                 "example",
                 &SiteChanges {
                     timezone: Some("Europe/Tallinn".into()),
@@ -45,7 +45,7 @@ impl Harness {
             )
             .unwrap();
             sites::create(
-                &mut conn,
+                &conn,
                 "off",
                 &SiteChanges {
                     enabled: Some(false),
@@ -663,9 +663,9 @@ async fn site_changes_are_picked_up_while_running() {
         .await;
     assert_eq!(h.dropped(DropReason::RejectedDomain), 1);
     {
-        let mut conn = pagemeter::db::open(&h.db).unwrap();
+        let conn = pagemeter::db::open(&h.db).unwrap();
         sites::update(
-            &mut conn,
+            &conn,
             "example",
             &SiteChanges {
                 add_domains: vec!["new.example".into()],
