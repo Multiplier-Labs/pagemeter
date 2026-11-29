@@ -6,14 +6,28 @@
 
 import { h, s, mount } from './dom.js';
 
-/** Round a maximum up to a "nice" number for the y axis. */
-function niceMax(max) {
-  if (max <= 0) return 1;
-  const exp = 10 ** Math.floor(Math.log10(max));
-  for (const m of [1, 2, 2.5, 5, 10]) {
-    if (max <= m * exp) return m * exp;
+/**
+ * The y axis for values up to `max`: the smallest "nice" step (1, 2, 2.5 or
+ * 5 times a power of ten) that covers `max` in at most five steps, drawn
+ * with four or five steps. With `whole` set (counts, seconds) the step is a
+ * whole number, so every label is too.
+ */
+export function yAxis(max, whole = false) {
+  const top = max > 0 ? max : 1;
+  let exp = 10 ** Math.floor(Math.log10(top / 5 || 1));
+  if (whole) exp = Math.max(1, exp);
+  for (;;) {
+    for (const m of [1, 2, 2.5, 5]) {
+      const step = m * exp;
+      if (whole && !Number.isInteger(step)) continue;
+      const steps = Math.ceil(top / step - 1e-9);
+      if (steps <= 5) {
+        const n = Math.max(4, steps);
+        return { max: step * n, steps: n };
+      }
+    }
+    exp *= 10;
   }
-  return 10 * exp;
 }
 
 function linePath(values, x, y) {
@@ -48,11 +62,12 @@ function areaPath(values, x, y, y0) {
  *   points: [{label, value, previous, previousLabel}]
  *   name: metric display name; format: value formatter;
  *   labelShort(label): x-axis label; labelLong(label): tooltip label;
- *   compare: draw the comparison line.
+ *   compare: draw the comparison line;
+ *   whole: values are whole numbers, so y-axis labels should be too.
  * Returns {destroy}.
  */
 export function renderChart(container, opts) {
-  const { points, name, format, labelShort, labelLong, compare } = opts;
+  const { points, name, format, labelShort, labelLong, compare, whole } = opts;
   const wrap = h('div', { class: 'chart-wrap' });
   const live = h('div', { class: 'sr-only', 'aria-live': 'polite' });
   const tip = h('div', { class: 'tooltip', hidden: true });
@@ -63,7 +78,7 @@ export function renderChart(container, opts) {
   const values = points.map((p) => p.value);
   const prev = points.map((p) => p.previous);
   const all = values.concat(compare ? prev : []).filter((v) => v !== null && v !== undefined);
-  const max = niceMax(Math.max(0, ...all));
+  const { max, steps } = yAxis(Math.max(0, ...all), whole);
   const total = values.reduce((a, v) => a + (v || 0), 0);
   let peak = -1;
   values.forEach((v, i) => { if (v !== null && (peak < 0 || v > values[peak])) peak = i; });
@@ -90,8 +105,8 @@ export function renderChart(container, opts) {
       'aria-label': summary, focusable: 'true',
     });
     // Grid and y labels.
-    for (let k = 0; k <= 4; k++) {
-      const v = (max * k) / 4;
+    for (let k = 0; k <= steps; k++) {
+      const v = (max * k) / steps;
       const yy = y(v);
       svg.append(s('line', { class: 'grid', x1: padL, x2: W - padR, y1: yy, y2: yy }));
       svg.append(s('text', { x: padL - 8, y: yy + 4, 'text-anchor': 'end', text: format(v) }));

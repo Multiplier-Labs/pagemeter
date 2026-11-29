@@ -6,12 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-11-29
+
 ### Added
 
 - Releases also carry the binaries under version-less names
   (`pagemeter-linux-x86_64.tar.gz`, `pagemeter-linux-aarch64.tar.gz`, each
   with a `.sha256`), so `releases/latest/download/…` links always get the
   newest release.
+
+### Fixed
+
+- The chart's y axis showed fractional labels such as 6.25 and 18.75 for
+  whole-number metrics. Counts and durations now get whole-number steps,
+  and the axis uses four or five steps so it stays close to the data.
 
 ## [0.2.2] - 2026-11-29
 

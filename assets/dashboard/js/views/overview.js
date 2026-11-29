@@ -28,6 +28,8 @@ const METRICS = [
   ['events', 'Events', 'Named actions such as sign-ups, downloads and outbound clicks.'],
 ];
 const LOWER_IS_BETTER = new Set(['bounce_rate']);
+// Metrics whose values aren't whole numbers; the rest get whole-number axis labels.
+const FRACTIONAL = new Set(['views_per_visit', 'bounce_rate']);
 
 const PANELS = [
   { key: 'pages', title: 'Pages', spark: true, tabs: [['page', 'Top pages', 'Top pages'], ['entry_page', 'Entry', 'Entry pages'], ['exit_page', 'Exit', 'Exit pages']] },
@@ -358,6 +360,7 @@ export async function render(root, ctx) {
     } else {
       chart = renderChart(chartBody, {
         points, name, format, labelShort: labels.short, labelLong: labels.long, compare: compareOn,
+        whole: !FRACTIONAL.has(st.metric),
       });
     }
   }
