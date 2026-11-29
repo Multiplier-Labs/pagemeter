@@ -59,7 +59,7 @@ fn hit(
         referrer: (src.0 == Channel::Search).then(|| "https://www.google.com/".to_string()),
         campaign: Default::default(),
         ua: pagemeter::ua::UaInfo {
-            browser: if visitor % 2 == 0 {
+            browser: if visitor.is_multiple_of(2) {
                 "Firefox"
             } else {
                 "Chrome"
@@ -69,12 +69,12 @@ fn hit(
             system: "Linux".into(),
             system_version: None,
         },
-        device: if visitor % 3 == 0 {
+        device: if visitor.is_multiple_of(3) {
             Device::Phone
         } else {
             Device::Laptop
         },
-        width: Some(if visitor % 3 == 0 { 390 } else { 1400 }),
+        width: Some(if visitor.is_multiple_of(3) { 390 } else { 1400 }),
         country: Some(country.into()),
         region: None,
         language: Some("en".into()),
@@ -89,12 +89,12 @@ fn seed(conn: &Connection, site: i64) {
         let t = DAY0 + d * 86_400 + 8 * 3600;
         for v in 1..=12u8 {
             let base = t + i64::from(v) * 300;
-            let src = if v % 2 == 0 {
+            let src = if v.is_multiple_of(2) {
                 (Channel::Search, "Google")
             } else {
                 (Channel::Direct, "Direct")
             };
-            let country = if v % 4 == 0 { "EE" } else { "FI" };
+            let country = if v.is_multiple_of(4) { "EE" } else { "FI" };
             hits.push(hit(site, base, v, Kind::Pageview, "/", src, country));
             hits.push(hit(
                 site,
@@ -105,7 +105,7 @@ fn seed(conn: &Connection, site: i64) {
                 src,
                 country,
             ));
-            if v % 5 == 0 {
+            if v.is_multiple_of(5) {
                 hits.push(hit(
                     site,
                     base + 90,
@@ -117,7 +117,7 @@ fn seed(conn: &Connection, site: i64) {
                 ));
             }
             // A second visit two hours later from another source.
-            if v % 3 == 0 {
+            if v.is_multiple_of(3) {
                 hits.push(hit(
                     site,
                     base + 7200,
