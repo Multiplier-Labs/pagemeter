@@ -123,10 +123,19 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
+      # Only our artifacts: build-push-action also uploads a *.dockerbuild
+      # build record, which download-artifact can't extract.
       - uses: actions/download-artifact@v4
         with:
+          pattern: bin-*
           path: artifacts
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: sbom
+          path: artifacts
+      - name: Add the installer
+        run: install -m 0755 scripts/install.sh artifacts/install.sh
       - name: Release notes from the changelog
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -136,5 +145,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (cd artifacts && sha256sum *.tar.gz pagemeter-sbom.json > SHA256SUMS)
+          (cd artifacts && sha256sum *.tar.gz pagemeter-sbom.json install.sh > SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" artifacts/* --title "Pagemeter ${GITHUB_REF_NAME#v}" --notes-file notes.md

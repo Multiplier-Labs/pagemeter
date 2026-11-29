@@ -25,7 +25,26 @@ The examples use `stats.example.com` for the Pagemeter instance and
 
 ## Installing the binary
 
-Build a static binary (Linux, x86_64 or aarch64):
+Each [GitHub release](https://github.com/Multiplier-Labs/pagemeter/releases)
+has static Linux binaries for x86_64 and aarch64, with SHA-256 checksums
+and an SBOM. The install script picks the right one, checks it and puts it
+in `/usr/local/bin`:
+
+```sh
+curl -fsSL https://pagemeter.org/install.sh | sh
+# or, as a systemd service (see below):
+curl -fsSL https://pagemeter.org/install.sh | sudo sh -s -- --systemd --url https://stats.example.com
+```
+
+Options: `--version X.Y.Z` (default: the latest release), `--bin-dir DIR`,
+`--systemd`, `--url URL` and `--listen ADDR` (written to a drop-in,
+`/etc/systemd/system/pagemeter.service.d/install.conf`). Running it again
+installs the latest binary and, with `--systemd`, restarts the service; an
+existing unit is left as it is. `pagemeter.org/install.sh` redirects to
+the `install.sh` attached to the latest release
+([source](../scripts/install.sh)).
+
+Or build a static binary yourself:
 
 ```sh
 rustup target add x86_64-unknown-linux-musl   # needs musl-tools (Debian/Ubuntu)
@@ -34,7 +53,6 @@ sudo install -m 0755 target/x86_64-unknown-linux-musl/release/pagemeter /usr/loc
 ```
 
 Or build the container image (below) and copy `/pagemeter` out of it.
-Release binaries with checksums arrive with 1.0.
 
 ## First run and the setup token
 
@@ -55,7 +73,8 @@ New database files are created with mode 0600.
 
 ## systemd
 
-Create a user and install the unit from
+`install.sh --systemd` does the following for you. By hand, create a user
+and install the unit from
 [`deploy/systemd/pagemeter.service`](../deploy/systemd/pagemeter.service):
 
 ```sh

@@ -16,17 +16,36 @@ SQLite file, with a built-in MCP server so your AI assistant can answer
 - **AI-native**: a read-only MCP server over Streamable HTTP and stdio, next
   to a REST API and a fast, accessible dashboard.
 
-> **Status: in development.** Pagemeter 0.2 is a new implementation, written
-> from scratch against the [specification](docs/SPEC.md). Nothing is released
-> yet. The earlier 0.1 line is archived at
+> **Status: first release.** Pagemeter 0.2 is a new implementation, written
+> from scratch against the [specification](docs/SPEC.md). The earlier 0.1 line is archived at
 > [Multiplier-Labs/pagemeter-legacy](https://github.com/Multiplier-Labs/pagemeter-legacy)
 > and is unrelated code under a different licence.
 
 ## Quick start
 
-### Binary
+### Install script
 
-Build from source (Rust stable, 1.88 or later):
+On Linux (x86_64 or aarch64):
+
+```sh
+curl -fsSL https://pagemeter.org/install.sh | sh
+```
+
+It downloads the static binary from the latest
+[GitHub release](https://github.com/Multiplier-Labs/pagemeter/releases),
+checks its SHA-256 checksum and installs it to `/usr/local/bin` (or
+`--bin-dir`). Add `--systemd` (as root) to also create a `pagemeter` user
+and install, enable and start the hardened systemd unit; `--url` sets the
+public URL. Running it again upgrades. The script is
+[`scripts/install.sh`](scripts/install.sh); `--help` lists its options.
+
+```sh
+curl -fsSL https://pagemeter.org/install.sh | sudo sh -s -- --systemd --url https://stats.example.com
+```
+
+### From source
+
+Rust stable, 1.88 or later:
 
 ```sh
 cargo build --release

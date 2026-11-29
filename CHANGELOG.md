@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An install script (`scripts/install.sh`, served at
+  `https://pagemeter.org/install.sh` and attached to each release): it
+  downloads the release binary for the machine, checks its checksum and
+  installs it, and with `--systemd` sets up the service.
+
+### Fixed
+
+- The release workflow's publish step failed downloading the container
+  build record; it now downloads only the binaries and the SBOM.
+
 ## [0.2.1] - 2026-11-29
 
 ### Fixed
