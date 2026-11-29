@@ -22,6 +22,11 @@ pub struct ServeConfig {
     pub queue_size: usize,
     /// Tokio worker threads; `None` uses one per CPU.
     pub threads: Option<usize>,
+    /// The instance's public URL (for links in emails).
+    pub public_url: Option<String>,
+    /// SMTP server for invitation emails, and the sender address.
+    pub smtp_url: Option<String>,
+    pub smtp_from: Option<String>,
 }
 
 impl ServeConfig {
@@ -37,6 +42,9 @@ impl ServeConfig {
             metrics_listen: None,
             queue_size: crate::ingest::DEFAULT_QUEUE_SIZE,
             threads: None,
+            public_url: None,
+            smtp_url: None,
+            smtp_from: None,
         }
     }
 }

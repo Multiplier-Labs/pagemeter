@@ -105,6 +105,8 @@ pub struct ApiState {
     pub cfg: Arc<ServeConfig>,
     pub ingestor: Arc<Ingestor>,
     pub limits: Arc<Limits>,
+    /// Sends invitation emails when SMTP is configured.
+    pub mailer: Option<Arc<crate::mail::Mailer>>,
 }
 
 impl std::fmt::Debug for ApiState {

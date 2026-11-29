@@ -922,7 +922,8 @@ pub fn scope_names(s: u8) -> Vec<&'static str> {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct ApiToken {
     pub id: i64,
-    /// Shown in listings to identify the token, e.g. `pm_k3x9q2ab`.
+    /// Identifies the token in listings: the token starts with
+    /// `pm_<prefix>_`.
     pub prefix: String,
     pub name: String,
     pub scopes: Vec<&'static str>,
@@ -1121,7 +1122,11 @@ pub fn get_token(conn: &Connection, id: i64) -> Result<ApiToken> {
     .ok_or(AccountError::NotFound)
 }
 
+/// Find a token by its prefix, given bare (`k3x9q2ab`) or as it starts the
+/// token (`pm_k3x9q2ab`).
 pub fn find_token_by_prefix(conn: &Connection, prefix: &str) -> Result<ApiToken> {
+    let prefix = prefix.strip_prefix("pm_").unwrap_or(prefix);
+    let prefix = prefix.split('_').next().unwrap_or(prefix);
     conn.query_row(
         &format!("SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE prefix = ?"),
         [prefix],

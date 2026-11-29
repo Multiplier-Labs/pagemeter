@@ -23,6 +23,10 @@ allow = [
     "Unlicense",
     "Unicode-3.0",
     "BSL-1.0",
+    # Public-domain-equivalent (quoted_printable, via lettre).
+    "0BSD",
+    # The Mozilla CA root data in webpki-roots (SMTP over TLS).
+    "CDLA-Permissive-2.0",
 ]
 
 [bans]

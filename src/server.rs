@@ -511,6 +511,13 @@ pub async fn start(cfg: ServeConfig) -> Result<Running, BoxError> {
         cfg: cfg.clone(),
         ingestor: ingestor.clone(),
         limits: Arc::new(crate::api::Limits::default()),
+        mailer: match (&cfg.smtp_url, &cfg.smtp_from, &cfg.public_url) {
+            (Some(url), Some(from), Some(public)) => {
+                Some(Arc::new(crate::mail::Mailer::new(url, from, public)?))
+            }
+            (Some(_), _, _) => return Err("--smtp-url needs --smtp-from and --public-url".into()),
+            _ => None,
+        },
     };
     let (api, _) = crate::api::routes(api_state);
     let app = router(state, api).into_make_service_with_connect_info::<SocketAddr>();

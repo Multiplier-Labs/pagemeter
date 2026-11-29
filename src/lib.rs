@@ -18,6 +18,7 @@ pub mod config;
 pub mod db;
 pub mod geo;
 pub mod ingest;
+pub mod mail;
 pub mod metrics;
 pub mod model;
 pub mod normalize;

@@ -118,6 +118,22 @@ pub struct Link {
     /// The link's path on this instance, e.g. `/invite/<token>`.
     pub path: String,
     pub expires_at: i64,
+    /// Whether the link is being emailed (SMTP configured).
+    pub emailed: bool,
+}
+
+/// Email a link in the background when SMTP is configured.
+fn email(s: &ApiState, to: String, path: &str, invite: bool) -> bool {
+    let Some(m) = s.mailer.clone() else {
+        return false;
+    };
+    let path = path.to_string();
+    tokio::spawn(async move {
+        if let Err(e) = m.send_link(&to, &path, invite).await {
+            tracing::warn!(error = %e, "sending a link by email failed");
+        }
+    });
+    true
 }
 
 /// A one-time link for a user to set a new password (valid 72 hours).
@@ -130,16 +146,22 @@ async fn password_link(
 ) -> ApiResult<(StatusCode, Json<Link>)> {
     let by = owner(&p)?;
     let now = accounts::now();
-    let token = s
+    let (token, to) = s
         .pool
-        .run(move |conn| Ok(accounts::create_password_link(conn, id, Some(by), now)?))
+        .run(move |conn| {
+            let t = accounts::create_password_link(conn, id, Some(by), now)?;
+            Ok((t, accounts::get_user(conn, id)?.email))
+        })
         .await?;
+    let path = link_path(&s.cfg.base_path, &token);
+    let emailed = email(&s, to, &path, false);
     Ok((
         StatusCode::CREATED,
         Json(Link {
-            path: link_path(&s.cfg.base_path, &token),
+            path,
             token,
             expires_at: now + accounts::INVITE_TTL,
+            emailed,
         }),
     ))
 }
@@ -177,6 +199,7 @@ async fn create_invite(
     let by = owner(&p)?;
     let role: Role = req.role.parse()?;
     let now = accounts::now();
+    let to = req.email.clone();
     let token = s
         .pool
         .run(move |conn| {
@@ -190,12 +213,15 @@ async fn create_invite(
             )?)
         })
         .await?;
+    let path = link_path(&s.cfg.base_path, &token);
+    let emailed = email(&s, to, &path, true);
     Ok((
         StatusCode::CREATED,
         Json(Link {
-            path: link_path(&s.cfg.base_path, &token),
+            path,
             token,
             expires_at: now + accounts::INVITE_TTL,
+            emailed,
         }),
     ))
 }

@@ -54,6 +54,12 @@ pub enum Command {
     /// Manage sites.
     #[command(subcommand)]
     Site(SiteCommand),
+    /// Manage users.
+    #[command(subcommand)]
+    User(UserCommand),
+    /// Manage API tokens.
+    #[command(subcommand)]
+    Token(TokenCommand),
     /// Copy the database to FILE with SQLite's online backup API.
     Backup {
         /// Destination; must not exist.
@@ -88,6 +94,17 @@ pub struct ServeArgs {
     /// Expose Prometheus metrics on this address.
     #[arg(long, env = "PAGEMETER_METRICS_LISTEN")]
     pub metrics_listen: Option<SocketAddr>,
+    /// The instance's public URL, e.g. https://stats.example.com (for links
+    /// in emails).
+    #[arg(long, env = "PAGEMETER_URL")]
+    pub public_url: Option<String>,
+    /// SMTP server for invitation emails: smtps://user:pass@host:465 or
+    /// smtp://user:pass@host:587?tls=required.
+    #[arg(long, env = "PAGEMETER_SMTP_URL", requires_all = ["smtp_from", "public_url"])]
+    pub smtp_url: Option<String>,
+    /// Sender of invitation emails, e.g. "Pagemeter <stats@example.com>".
+    #[arg(long, env = "PAGEMETER_SMTP_FROM")]
+    pub smtp_from: Option<String>,
     /// Capacity of the in-memory ingestion queue.
     #[arg(long, env = "PAGEMETER_QUEUE_SIZE", default_value_t = crate::ingest::DEFAULT_QUEUE_SIZE)]
     pub queue_size: usize,
@@ -145,6 +162,88 @@ pub enum SiteCommand {
         #[arg(long)]
         yes: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum UserCommand {
+    /// Add a user. The password comes from PAGEMETER_PASSWORD or a prompt;
+    /// with --no-password a one-time link is printed instead.
+    Add {
+        email: String,
+        /// owner, admin or viewer.
+        #[arg(long, default_value = "viewer")]
+        role: String,
+        #[arg(long, default_value = "")]
+        name: String,
+        /// Site the user can access (admins and viewers; repeatable).
+        #[arg(long = "site")]
+        sites: Vec<String>,
+        #[arg(long)]
+        no_password: bool,
+        /// The instance's URL, to print full links.
+        #[arg(long, env = "PAGEMETER_URL")]
+        url: Option<String>,
+    },
+    /// Create a one-time invitation link (valid 72 hours).
+    Invite {
+        email: String,
+        #[arg(long, default_value = "viewer")]
+        role: String,
+        #[arg(long = "site")]
+        sites: Vec<String>,
+        #[arg(long, env = "PAGEMETER_URL")]
+        url: Option<String>,
+    },
+    /// List users.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set a user's password (ends their sessions), or print a link with
+    /// --link.
+    Password {
+        email: String,
+        #[arg(long)]
+        link: bool,
+        #[arg(long, env = "PAGEMETER_URL")]
+        url: Option<String>,
+    },
+    /// Turn off a user's two-factor authentication.
+    #[command(name = "reset-2fa")]
+    Reset2fa { email: String },
+    /// Delete a user.
+    Delete {
+        email: String,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TokenCommand {
+    /// Create an instance API token; it's printed once.
+    Create {
+        #[arg(long)]
+        name: String,
+        /// read, count or admin (repeatable).
+        #[arg(long = "scope", required = true)]
+        scopes: Vec<String>,
+        /// Restrict to a site (repeatable); or use --all-sites.
+        #[arg(long = "site")]
+        sites: Vec<String>,
+        #[arg(long)]
+        all_sites: bool,
+        /// Expire after this many days.
+        #[arg(long)]
+        expires_days: Option<u32>,
+    },
+    /// List tokens (never their secrets).
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Revoke a token by its prefix (e.g. pm_k3x9q2ab) or id.
+    Revoke { token: String },
 }
 
 #[derive(Debug, Args)]
@@ -261,6 +360,9 @@ fn run(cli: Cli) -> Result<(), crate::server::BoxError> {
                 metrics_listen: a.metrics_listen,
                 queue_size: a.queue_size.max(1),
                 threads: None,
+                public_url: a.public_url,
+                smtp_url: a.smtp_url,
+                smtp_from: a.smtp_from,
             };
             tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
@@ -275,6 +377,8 @@ fn run(cli: Cli) -> Result<(), crate::server::BoxError> {
         }
         Command::Bench(args) => crate::bench::run(args),
         Command::Site(cmd) => site_command(&cli.db, cmd),
+        Command::User(cmd) => user_command(&cli.db, cmd),
+        Command::Token(cmd) => token_command(&cli.db, cmd),
     }
 }
 
@@ -363,6 +467,206 @@ fn site_command(db: &std::path::Path, cmd: SiteCommand) -> Result<(), crate::ser
             }
             sites::delete(&conn, &code)?;
             println!("deleted site {code}");
+        }
+    }
+    Ok(())
+}
+
+/// Read a password from PAGEMETER_PASSWORD, or prompt twice.
+fn read_password() -> Result<String, crate::server::BoxError> {
+    if let Ok(p) = std::env::var("PAGEMETER_PASSWORD")
+        && !p.is_empty()
+    {
+        return Ok(p);
+    }
+    let a = rpassword::prompt_password("Password: ")?;
+    let b = rpassword::prompt_password("Repeat: ")?;
+    if a != b {
+        return Err("the passwords don't match".into());
+    }
+    Ok(a)
+}
+
+fn link(url: Option<&str>, token: &str) -> String {
+    let path = crate::api::users::link_path("", token);
+    match url {
+        Some(u) => format!("{}{path}", u.trim_end_matches('/')),
+        None => format!("<your Pagemeter URL>{path}"),
+    }
+}
+
+fn user_by_email(
+    conn: &rusqlite::Connection,
+    email: &str,
+) -> Result<crate::accounts::User, crate::server::BoxError> {
+    crate::accounts::find_user(conn, email)?.ok_or_else(|| format!("no user {email:?}").into())
+}
+
+fn user_command(db: &std::path::Path, cmd: UserCommand) -> Result<(), crate::server::BoxError> {
+    use crate::accounts::{self, Role};
+    let conn = crate::db::open(db)?;
+    let now = accounts::now();
+    match cmd {
+        UserCommand::Add {
+            email,
+            role,
+            name,
+            sites,
+            no_password,
+            url,
+        } => {
+            let role: Role = role.parse()?;
+            let password = if no_password {
+                None
+            } else {
+                Some(read_password()?)
+            };
+            let id =
+                accounts::create_user(&conn, &email, &name, role, password.as_deref(), &sites)?;
+            // The instance is claimed once it has a user.
+            accounts::ensure_setup_token(&conn, db)?;
+            println!("added {} {email}", role.as_str());
+            if no_password {
+                let t = accounts::create_password_link(&conn, id, None, now)?;
+                println!(
+                    "password link (valid 72 hours): {}",
+                    link(url.as_deref(), &t)
+                );
+            }
+        }
+        UserCommand::Invite {
+            email,
+            role,
+            sites,
+            url,
+        } => {
+            let role: Role = role.parse()?;
+            let t = accounts::create_invite(&conn, &email, role, &sites, None, now)?;
+            println!(
+                "invitation link (valid 72 hours): {}",
+                link(url.as_deref(), &t)
+            );
+        }
+        UserCommand::List { json } => {
+            let users = accounts::list_users(&conn)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&users)?);
+            } else {
+                for u in users {
+                    println!(
+                        "{}\t{}\t{}\t{}{}",
+                        u.email,
+                        u.role.as_str(),
+                        if u.role == Role::Owner {
+                            "all sites".into()
+                        } else {
+                            u.sites.join(",")
+                        },
+                        if u.totp_enabled { "2fa" } else { "-" },
+                        if u.has_password {
+                            ""
+                        } else {
+                            "\t(no password yet)"
+                        }
+                    );
+                }
+            }
+        }
+        UserCommand::Password {
+            email,
+            link: as_link,
+            url,
+        } => {
+            let u = user_by_email(&conn, &email)?;
+            if as_link {
+                let t = accounts::create_password_link(&conn, u.id, None, now)?;
+                println!(
+                    "password link (valid 72 hours): {}",
+                    link(url.as_deref(), &t)
+                );
+            } else {
+                accounts::set_password(&conn, u.id, &read_password()?, None)?;
+                println!("password changed; {email}'s sessions have ended");
+            }
+        }
+        UserCommand::Reset2fa { email } => {
+            let u = user_by_email(&conn, &email)?;
+            accounts::totp_disable(&conn, u.id)?;
+            println!("two-factor authentication is off for {email}");
+        }
+        UserCommand::Delete { email, yes } => {
+            if !yes {
+                return Err("pass --yes to delete the user".into());
+            }
+            let u = user_by_email(&conn, &email)?;
+            accounts::delete_user(&conn, u.id)?;
+            println!("deleted {email}");
+        }
+    }
+    Ok(())
+}
+
+fn token_command(db: &std::path::Path, cmd: TokenCommand) -> Result<(), crate::server::BoxError> {
+    use crate::accounts;
+    let conn = crate::db::open(db)?;
+    let now = accounts::now();
+    match cmd {
+        TokenCommand::Create {
+            name,
+            scopes,
+            sites,
+            all_sites,
+            expires_days,
+        } => {
+            let bits = accounts::parse_scopes(&scopes)?;
+            let expires = expires_days.map(|d| now + i64::from(d) * 86_400);
+            let (secret, t) =
+                accounts::create_token(&conn, &name, bits, all_sites, &sites, None, expires, now)?;
+            println!("{secret}");
+            eprintln!(
+                "created token pm_{} ({}) for {}; it isn't shown again",
+                t.prefix,
+                t.scopes.join(", "),
+                if t.all_sites {
+                    "all sites".into()
+                } else {
+                    t.sites.join(", ")
+                }
+            );
+        }
+        TokenCommand::List { json } => {
+            let mut tokens = accounts::list_tokens(&conn, None)?;
+            for u in accounts::list_users(&conn)? {
+                tokens.extend(accounts::list_tokens(&conn, Some(u.id))?);
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&tokens)?);
+            } else {
+                for t in tokens {
+                    println!(
+                        "pm_{}\t{}\t{}\t{}\tlast used {}",
+                        t.prefix,
+                        t.name,
+                        t.scopes.join(","),
+                        if t.all_sites {
+                            "all sites".into()
+                        } else {
+                            t.sites.join(",")
+                        },
+                        t.last_used_at
+                            .and_then(|s| jiff::Timestamp::from_second(s).ok())
+                            .map_or("never".into(), |s| s.strftime("%Y-%m-%d %H:%M").to_string())
+                    );
+                }
+            }
+        }
+        TokenCommand::Revoke { token } => {
+            let t = match token.parse::<i64>() {
+                Ok(id) => accounts::get_token(&conn, id)?,
+                Err(_) => accounts::find_token_by_prefix(&conn, &token)?,
+            };
+            accounts::revoke_token(&conn, t.id)?;
+            println!("revoked pm_{}", t.prefix);
         }
     }
     Ok(())
