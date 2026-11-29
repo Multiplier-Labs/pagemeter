@@ -69,6 +69,24 @@ All notable changes to this project are documented here. The format follows
   markup named `currentScript` could redirect hits; the opt-out
   confirmation appeared even when storage was blocked; `pageview(null)` and
   `track(name, null)` threw.
+- Statistics queries that pass their deadline stop: work still waiting
+  doesn't start, and every later SQL statement fails, instead of a single
+  interrupt that could miss. At most one query per CPU core (2 to 16) runs
+  at once.
+- The sign-in and public-dashboard rate limiter expires windows one by one
+  instead of rescanning its whole table, and once 100,000 keys are tracked
+  refuses new ones until windows expire, keeping existing counters.
+- The setup token is checked on the file actually read, so it can't be
+  swapped between the check and the read. `pagemeter backup` writes the
+  copy in a private directory and links it into place, so nothing at the
+  destination can redirect it.
+- SMTP URLs with more than one `tls` parameter are refused: the mail
+  library uses the first, so `?tls=opportunistic&tls=required` could
+  send links unencrypted.
+- MCP results put browser and system names under `untrusted`, since an
+  import can set them to any short phrase.
+- Re-importing an export keeps page paths and referrers longer than 2,000
+  characters intact instead of cutting them; such raw rows are still cut.
 
 ### Changed
 
