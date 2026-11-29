@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn crud_and_config_version() {
-        let mut conn = crate::db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         let v0 = config_version(&conn).unwrap();
         let changes = SiteChanges {
             name: Some("Example".into()),
@@ -547,14 +547,14 @@ mod tests {
             add_domains: vec!["Example.com".into()],
             ..Default::default()
         };
-        create(&mut conn, "example", &changes).unwrap();
+        create(&conn, "example", &changes).unwrap();
         assert!(matches!(
-            create(&mut conn, "example", &changes),
+            create(&conn, "example", &changes),
             Err(SiteError::Exists)
         ));
         assert!(config_version(&conn).unwrap() > v0);
         update(
-            &mut conn,
+            &conn,
             "example",
             &SiteChanges {
                 add_domains: vec!["www.example.com".into()],
@@ -576,12 +576,12 @@ mod tests {
             ..Default::default()
         };
         assert!(matches!(
-            update(&mut conn, "example", &removing_all),
+            update(&conn, "example", &removing_all),
             Err(SiteError::NoDomains)
         ));
         assert!(matches!(
             update(
-                &mut conn,
+                &conn,
                 "example",
                 &SiteChanges {
                     retention_months: Some(Some(7)),
