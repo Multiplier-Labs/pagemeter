@@ -2026,7 +2026,7 @@
           },
           "prefix": {
             "type": "string",
-            "description": "Identifies the token in listings: the token starts with\n`pm_<prefix>_`."
+            "description": "Shown in listings to identify the token: the 8 characters after\n`pm_` in the token, e.g. `k3x9q2ab`."
           },
           "scopes": {
             "type": "array",
