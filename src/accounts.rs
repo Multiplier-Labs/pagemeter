@@ -922,8 +922,8 @@ pub fn scope_names(s: u8) -> Vec<&'static str> {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct ApiToken {
     pub id: i64,
-    /// Identifies the token in listings: the token starts with
-    /// `pm_<prefix>_`.
+    /// Shown in listings to identify the token: the 8 characters after
+    /// `pm_` in the token, e.g. `k3x9q2ab`.
     pub prefix: String,
     pub name: String,
     pub scopes: Vec<&'static str>,

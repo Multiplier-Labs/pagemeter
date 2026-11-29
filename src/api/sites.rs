@@ -199,6 +199,8 @@ async fn create_site(
     if !p.can_create_site() {
         return Err(ApiError::forbidden());
     }
+    // Make changes visible to ingestion now, not at the next reload.
+    let registry = s.ingestor.sites.clone();
     let info = s
         .pool
         .run(move |conn| {
@@ -208,6 +210,7 @@ async fn create_site(
             c.include_subdomains = req.include_subdomains;
             c.add_domains = req.domains;
             let id = sites::create(conn, &req.code, &c)?;
+            registry.replace(sites::load_all(conn)?);
             if let Some(u) = p.user().filter(|u| u.role == Role::Admin) {
                 conn.execute(
                     "INSERT OR IGNORE INTO user_sites (user_id, site_id) VALUES (?, ?)",
@@ -243,6 +246,8 @@ async fn update_site(
     Path(code): Path<String>,
     JsonBody(req): JsonBody<UpdateSite>,
 ) -> ApiResult<Json<SiteInfo>> {
+    // Make changes visible to ingestion now, not at the next reload.
+    let registry = s.ingestor.sites.clone();
     let info = s
         .pool
         .run(move |conn| {
@@ -269,6 +274,7 @@ async fn update_site(
                 c.add_domains = d;
             }
             sites::update(conn, &code, &c)?;
+            registry.replace(sites::load_all(conn)?);
             let site = sites::find(conn, &code)?.ok_or_else(|| ApiError::not_found("site"))?;
             info(conn, &site, true)
         })
@@ -284,13 +290,17 @@ async fn delete_site(
     Auth(p): Auth,
     Path(code): Path<String>,
 ) -> ApiResult<StatusCode> {
+    // Make changes visible to ingestion now, not at the next reload.
+    let registry = s.ingestor.sites.clone();
     s.pool
         .run(move |conn| {
             let site = readable_site(conn, &p, &code)?;
             if !p.can_admin(site.id) {
                 return Err(ApiError::forbidden());
             }
-            Ok(sites::delete(conn, &code)?)
+            sites::delete(conn, &code)?;
+            registry.replace(sites::load_all(conn)?);
+            Ok(())
         })
         .await?;
     Ok(StatusCode::NO_CONTENT)

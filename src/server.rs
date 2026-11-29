@@ -72,6 +72,10 @@ pub fn router(state: AppState, api: Router) -> Router {
             "/api/v1/{*rest}",
             axum::routing::any(|| async { crate::api::ApiError::not_found("endpoint") }),
         )
+        .route(
+            "/api/v1/",
+            axum::routing::any(|| async { crate::api::ApiError::not_found("endpoint") }),
+        )
         .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn_with_state(state.clone(), observe));
     let base = state.cfg.base_path.clone();
