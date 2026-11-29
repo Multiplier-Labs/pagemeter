@@ -76,15 +76,18 @@ The token is printed once, on standard output. Scopes: `read`, `count`,
 
 ```sh
 pagemeter export --site blog --start 2026-01-01 --end 2026-06-30 --format csv -o blog.csv
-pagemeter import --site blog history.ndjson
+pagemeter import --site blog history.ndjson --url https://stats.example.com
 ```
 
 Export writes every stored page view and event (CSV or NDJSON) to a file
 or standard output. Import reads Pagemeter's NDJSON format: complete rows
 from an export, or raw rows from another analytics history, plus user
-records (who then get one-time links to set a password). Imports are
-idempotent per file and can be resumed. The format is in
-[data-format.md](data-format.md).
+records (who then get one-time links to set a password; `--url` or
+`PAGEMETER_URL` prints them as full links). Imports are idempotent per file
+and can be resumed by running the same command again. The report lists page
+views and events per day in the site's time zone, to compare with the
+source. Export defaults to NDJSON; `--start`/`--end` are inclusive dates in
+the site's time zone. The format is in [data-format.md](data-format.md).
 
 ## backup
 
