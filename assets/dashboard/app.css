@@ -174,7 +174,21 @@ input[type="number"], input:not([type]), select, textarea {
   border: 1px solid var(--border-strong); background: var(--card); width: 100%;
 }
 textarea { min-height: 80px; resize: vertical; }
-select { width: auto; padding-right: 28px; min-height: 36px; }
+/* Own chevron: the native arrow ignores padding and hugs the border in Safari.
+   The SVGs are --muted per theme; they're files, not data URIs, because the CSP
+   allows same-origin images only. */
+select {
+  width: auto; padding-right: 34px; min-height: 36px; cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+  background-image: url("select-chevron.svg");
+  background-repeat: no-repeat; background-position: right 12px center; background-size: 12px 8px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) select { background-image: url("select-chevron-dark.svg"); }
+}
+:root[data-theme="dark"] select { background-image: url("select-chevron-dark.svg"); }
+select:disabled { cursor: not-allowed; }
+select::-ms-expand { display: none; }
 input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
 label { display: block; font-weight: 550; margin-bottom: 4px; }
 .field { margin-bottom: 14px; }

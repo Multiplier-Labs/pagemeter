@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-29
+
 ### Added
 
 - An install script (`scripts/install.sh`, served at
@@ -17,6 +19,8 @@ All notable changes to this project are documented here. The format follows
 
 - The release workflow's publish step failed downloading the container
   build record; it now downloads only the binaries and the SBOM.
+- Dropdown arrows sat flush against the right border in Safari; selects now
+  draw their own chevron (light and dark), inset from the edge.
 
 ## [0.2.1] - 2026-11-29
 
