@@ -115,6 +115,11 @@ pub struct Row<'a> {
     pub visit_start: bool,
     /// The visit is its visitor's first of the day.
     pub first_visit: bool,
+    /// The hit's "first time today" bits (record::HIT_*), for an exact
+    /// re-import.
+    pub hit_flags: u8,
+    /// The visit's bits (record::VISIT_*).
+    pub visit_flags: u8,
     pub channel: &'static str,
     pub source: &'a str,
     pub referrer: &'a str,
@@ -135,7 +140,7 @@ pub struct Row<'a> {
     pub language: String,
 }
 
-pub const CSV_COLUMNS: [&str; 25] = [
+pub const CSV_COLUMNS: [&str; 27] = [
     "ts",
     "kind",
     "path",
@@ -144,6 +149,8 @@ pub const CSV_COLUMNS: [&str; 25] = [
     "visit",
     "visit_start",
     "first_visit",
+    "hit_flags",
+    "visit_flags",
     "channel",
     "source",
     "referrer",
@@ -334,6 +341,8 @@ pub fn export(
                 visit: format!("{}-{}", d.day, v),
                 visit_start: d.h_flags[h] & HIT_VISIT_START != 0,
                 first_visit: d.h_flags[h] & HIT_FIRST_VISIT != 0,
+                hit_flags: d.h_flags[h],
+                visit_flags: d.v_flags[v],
                 channel: Channel::from_code(d.v_channel[v]).map_or("direct", |c| c.as_str()),
                 source: names.sources.get(&d.v_source[v]).map_or("", |s| s.as_str()),
                 referrer: names
@@ -361,6 +370,7 @@ pub fn export(
                     .and_then(|()| out.write_all(b"\n")),
                 Format::Csv => {
                     let width = row.width.map(|w| w.to_string()).unwrap_or_default();
+                    let (hf, vf) = (row.hit_flags.to_string(), row.visit_flags.to_string());
                     let cells = [
                         row.ts.as_str(),
                         row.kind,
@@ -370,6 +380,8 @@ pub fn export(
                         row.visit.as_str(),
                         if row.visit_start { "1" } else { "0" },
                         if row.first_visit { "1" } else { "0" },
+                        hf.as_str(),
+                        vf.as_str(),
                         row.channel,
                         row.source,
                         row.referrer,

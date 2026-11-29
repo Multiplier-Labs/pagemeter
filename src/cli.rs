@@ -76,6 +76,16 @@ pub enum Command {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// Import Pagemeter NDJSON (an export, raw history, or users).
+    Import {
+        #[arg(long)]
+        site: String,
+        file: PathBuf,
+        /// The instance's URL, to print full password links for imported
+        /// users.
+        #[arg(long, env = "PAGEMETER_URL")]
+        url: Option<String>,
+    },
     /// Copy the database to FILE with SQLite's online backup API.
     Backup {
         /// Destination; must not exist.
@@ -392,6 +402,38 @@ fn run(cli: Cli) -> Result<(), crate::server::BoxError> {
             Ok(())
         }
         Command::Bench(args) => crate::bench::run(args),
+        Command::Import { site, file, url } => {
+            let conn = crate::db::open(&cli.db)?;
+            let site =
+                crate::sites::find(&conn, &site)?.ok_or_else(|| format!("no site {site:?}"))?;
+            let r = crate::import::import(&conn, &site, &file, |n| eprint!("\rimported {n} rows"))?;
+            eprintln!();
+            if r.already_imported {
+                println!(
+                    "{} was already imported into {}; nothing to do",
+                    file.display(),
+                    site.code
+                );
+                return Ok(());
+            }
+            if r.resumed_after > 0 {
+                println!("resumed after line {}", r.resumed_after);
+            }
+            println!("imported {} rows into {}", r.rows, site.code);
+            for (day, (pv, ev)) in &r.per_day {
+                println!("{day}\t{pv} page views\t{ev} events");
+            }
+            for (email, token) in &r.users {
+                println!(
+                    "user {email}: set a password at {}",
+                    link(url.as_deref(), token)
+                );
+            }
+            for email in &r.users_existing {
+                println!("user {email} already exists; left unchanged");
+            }
+            Ok(())
+        }
         Command::Export {
             site,
             start,

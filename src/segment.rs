@@ -560,8 +560,16 @@ pub fn compact(conn: &Connection, today: i64) -> Result<usize, Error> {
         )?
         .query_map([today * DAY], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    // Sites with an import in progress are left alone: the import is still
+    // writing their visits.
+    let busy: Vec<i64> = conn
+        .prepare(
+            "SELECT site_id FROM imports WHERE finished_at IS NULL AND heartbeat_at > strftime('%s', 'now') - 600",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     let mut n = 0;
-    for (site_id, day) in pending {
+    for (site_id, day) in pending.into_iter().filter(|(s, _)| !busy.contains(s)) {
         compact_day(conn, site_id, day)?;
         n += 1;
     }

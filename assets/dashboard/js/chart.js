@@ -104,6 +104,24 @@ export function renderChart(container, opts) {
     svg.append(s('path', { class: 'area', d: areaPath(values, x, y, y0) }));
     if (compare) svg.append(s('path', { class: 'line previous', d: linePath(prev, x, y) }));
     svg.append(s('path', { class: 'line', d: linePath(values, x, y) }));
+    // Approximate (imported) stretches: dotted over the line.
+    points.forEach((p, i) => {
+      if (!p.approximate || p.value === null || p.value === undefined) return;
+      const a = Math.max(0, i - 0.5);
+      const b = Math.min(n - 1, i + 0.5);
+      const lerp = (t) => {
+        const k = Math.floor(t);
+        const f = t - k;
+        const v0 = values[k];
+        const v1 = values[Math.min(n - 1, k + 1)];
+        if (v0 === null || v1 === null || v0 === undefined || v1 === undefined) return null;
+        return v0 + (v1 - v0) * f;
+      };
+      const ya = lerp(a);
+      const yb = lerp(b);
+      if (ya === null || yb === null) return;
+      svg.append(s('path', { class: 'line dotted-over', d: `M${x(a).toFixed(1)},${y(ya).toFixed(1)}L${x(i).toFixed(1)},${y(p.value).toFixed(1)}L${x(b).toFixed(1)},${y(yb).toFixed(1)}` }));
+    });
     const cur = s('line', { class: 'cursor off', y1: padT, y2: y0, x1: 0, x2: 0 });
     const dot = s('circle', { class: 'point off', r: 3.5, cx: 0, cy: 0 });
     svg.append(cur, dot);

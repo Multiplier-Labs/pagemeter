@@ -534,6 +534,10 @@ pub struct Point {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<HashMap<String, Option<f64>>>)]
     pub previous: Option<HashMap<&'static str, Option<f64>>>,
+    /// The bucket includes imported days reconstructed from aggregates:
+    /// visitors, bounce rate and duration are approximate there.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub approximate: bool,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -588,6 +592,7 @@ pub fn timeseries(
     let src = visitor_source(&q.filters);
     let buckets = period::buckets(&q.range, g, &site.tz)?;
     let cur = bucketed(conn, site, &q.range, &preds, src, &buckets)?;
+    let approx = approximate_days(conn, site.id, &q.range)?;
     let prev = match &q.compare {
         Some(c) => {
             let pb = period::buckets(c, g, &site.tz)?;
@@ -641,6 +646,9 @@ pub fn timeseries(
                 values: values(&cur[i], b, q.range.end),
                 previous_label,
                 previous,
+                approximate: approx
+                    .iter()
+                    .any(|d| d * DAY < b.end && (d + 1) * DAY > b.start),
             }
         })
         .collect();
@@ -1454,6 +1462,24 @@ pub fn realtime(conn: &Connection, site_id: i64, now: i64, feed: usize) -> Resul
         pageviews_per_minute: per_minute,
         feed,
     })
+}
+
+/// UTC days in the range with approximate imported data (§13.2).
+pub fn approximate_days(conn: &Connection, site_id: i64, r: &Range) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT day FROM approx_days WHERE site_id = ? AND day >= ? AND day <= ?",
+    )?;
+    let days = stmt
+        .query_map(
+            [
+                site_id,
+                r.start.div_euclid(DAY),
+                (r.end - 1).div_euclid(DAY),
+            ],
+            |row| row.get(0),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(days)
 }
 
 /// First and last hit timestamps of a site (raw rows and segments).

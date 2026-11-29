@@ -109,7 +109,7 @@ struct Visitor {
 
 /// Bounded caches of dictionary ids.
 #[derive(Debug, Default)]
-struct Dicts {
+pub(crate) struct Dicts {
     paths: HashMap<(i64, String), (i64, String)>,
     events: HashMap<(i64, String), i64>,
     sources: HashMap<String, i64>,
@@ -147,11 +147,22 @@ pub struct Recorder {
     visitors: HashMap<[u8; 16], Visitor>,
     dicts: Dicts,
     last_trim: i64,
+    /// Keep page views a visitor repeats within 10 s (imports: history
+    /// must match the source exactly).
+    keep_reloads: bool,
 }
 
 impl Recorder {
     pub fn new() -> Recorder {
         Recorder::default()
+    }
+
+    /// A recorder that doesn't drop reloads, for importing history.
+    pub fn for_import() -> Recorder {
+        Recorder {
+            keep_reloads: true,
+            ..Recorder::default()
+        }
     }
 
     /// Record a batch in one transaction. Returns how many hits were dropped
@@ -167,7 +178,32 @@ impl Recorder {
     }
 
     fn record_tx(&mut self, conn: &Connection, batch: &[PendingHit]) -> rusqlite::Result<usize> {
-        let tx = conn.unchecked_transaction()?;
+        // IMMEDIATE: take the write lock before reading max(id), so another
+        // writer (an import next to the server) can't hand out the same ids.
+        let tx = if conn.is_autocommit() {
+            Some(rusqlite::Transaction::new_unchecked(
+                conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )?)
+        } else {
+            None
+        };
+        let tx_conn: &Connection = match &tx {
+            Some(t) => t,
+            None => conn,
+        };
+        let result = self.record_in(tx_conn, batch);
+        match (result, tx) {
+            (Ok(n), Some(t)) => {
+                t.commit()?;
+                Ok(n)
+            }
+            (r, _) => r,
+        }
+    }
+
+    /// Record within the caller's transaction.
+    fn record_in(&mut self, tx: &Connection, batch: &[PendingHit]) -> rusqlite::Result<usize> {
         let mut next_id: i64 =
             tx.query_row("SELECT coalesce(max(id), 0) + 1 FROM hits", [], |r| {
                 r.get(0)
@@ -180,7 +216,6 @@ impl Recorder {
                 reloads += 1;
             }
         }
-        tx.commit()?;
         Ok(reloads)
     }
 
@@ -237,6 +272,7 @@ impl Recorder {
             v.site_id == hit.site_id && (hit.ts - v.last_ts).abs() <= VISIT_TIMEOUT
         });
         if continues
+            && !self.keep_reloads
             && hit.kind == Kind::Pageview
             && let Some(v) = &visitor.visit
             && let Some((p, t)) = v.last_pageview
@@ -484,7 +520,7 @@ impl Recorder {
     }
 }
 
-fn intern(
+pub(crate) fn intern(
     conn: &Connection,
     select: &str,
     insert: &str,
@@ -501,7 +537,7 @@ fn intern(
     Ok(conn.last_insert_rowid())
 }
 
-fn cached<K: std::hash::Hash + Eq>(
+pub(crate) fn cached<K: std::hash::Hash + Eq>(
     cache: &mut HashMap<K, i64>,
     key: K,
     load: impl FnOnce() -> rusqlite::Result<i64>,
@@ -515,7 +551,11 @@ fn cached<K: std::hash::Hash + Eq>(
 }
 
 /// Intern the path, updating its title when a page view brings a new one.
-fn intern_path(conn: &Connection, d: &mut Dicts, hit: &PendingHit) -> rusqlite::Result<i64> {
+pub(crate) fn intern_path(
+    conn: &Connection,
+    d: &mut Dicts,
+    hit: &PendingHit,
+) -> rusqlite::Result<i64> {
     let key = (hit.site_id, hit.path.clone());
     let new_title = match hit.kind {
         Kind::Pageview => hit.title.as_deref(),

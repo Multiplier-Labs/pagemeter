@@ -19,6 +19,7 @@ pub mod dashboard;
 pub mod db;
 pub mod export;
 pub mod geo;
+pub mod import;
 pub mod ingest;
 pub mod mail;
 pub mod metrics;

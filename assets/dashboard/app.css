@@ -254,6 +254,7 @@ label { display: block; font-weight: 550; margin-bottom: 4px; }
 .chart .off { display: none; }
 .chart .point { fill: var(--accent); }
 .chart .dotted { stroke-dasharray: 4 4; }
+.chart .dotted-over { stroke: var(--card); stroke-dasharray: 3 3; stroke-width: 2.5; }
 .chart:focus-visible { outline: 2px solid var(--focus); }
 .tooltip {
   position: absolute; pointer-events: none; z-index: 20; background: var(--card); color: var(--text);

@@ -330,3 +330,31 @@ CREATE TABLE token_sites (
     site_id  INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
     PRIMARY KEY (token_id, site_id)
 ) STRICT, WITHOUT ROWID;
+
+-- Imports (§13.2) ------------------------------------------------------------
+
+-- One row per imported file and site. Re-importing a finished file is a
+-- no-op (idempotent by content hash); an unfinished one resumes after
+-- `lines_done`. While `finished_at` is NULL and `heartbeat_at` is recent,
+-- compaction leaves the site alone.
+CREATE TABLE imports (
+    id           INTEGER PRIMARY KEY,
+    site_id      INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+    file_hash    TEXT    NOT NULL,
+    file_name    TEXT    NOT NULL,
+    lines_done   INTEGER NOT NULL DEFAULT 0,
+    rows         INTEGER NOT NULL DEFAULT 0,
+    started_at   INTEGER NOT NULL,
+    heartbeat_at INTEGER NOT NULL,
+    finished_at  INTEGER,
+    UNIQUE (site_id, file_hash)
+) STRICT;
+
+-- UTC days with rows reconstructed from aggregates (`approx: true`) or raw
+-- rows without a visit key: visitors, bounce rate and duration there are
+-- approximate, and the dashboard says so.
+CREATE TABLE approx_days (
+    site_id INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+    day     INTEGER NOT NULL,
+    PRIMARY KEY (site_id, day)
+) STRICT, WITHOUT ROWID;

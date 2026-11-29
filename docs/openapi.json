@@ -3303,6 +3303,10 @@
           "values"
         ],
         "properties": {
+          "approximate": {
+            "type": "boolean",
+            "description": "The bucket includes imported days reconstructed from aggregates:\nvisitors, bounce rate and duration are approximate there."
+          },
           "end": {
             "type": "integer",
             "format": "int64"

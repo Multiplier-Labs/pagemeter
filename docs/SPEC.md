@@ -706,6 +706,11 @@ analytics history has, and the importer fills in the rest:
 | `device` | optional | from `width` (§5.4) |
 | `approx` (bool) | optional | marks rows reconstructed from aggregates |
 
+- **Users** can be carried over too: a line `{"type": "user", "email", "name",
+  "role", "sites": [codes]}` creates the account without a password (existing
+  accounts are left unchanged), and the import prints a one-time link (72 h)
+  for each new user to set a password and, if they want, a second factor.
+  Roles and site access are kept; passwords and 2FA aren't transferred.
 - Imports are idempotent per file (a content hash is recorded), run in
   batches inside transactions, can be resumed, and report counts per day.
 - Days covered by approximate rows are marked in the dashboard (e.g. a dotted
