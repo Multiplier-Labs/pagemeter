@@ -1963,6 +1963,66 @@ async fn statistics_endpoints() {
     srv.stop().await;
 }
 
+/// §9.4: a public dashboard hides referrer URLs unless the owner enables
+/// them, including from filters written with spaces around the dimension
+/// (which the filter parser accepts), so they can't be probed by count.
+#[tokio::test]
+async fn public_dashboards_hide_referrer_urls() {
+    let srv = Srv::start().await;
+    let mut owner = srv.owner().await;
+    owner
+        .create_site("alpha", "alpha.example")
+        .await
+        .expect(201);
+    let r = owner
+        .patch("/api/v1/sites/alpha", json!({"public": true}))
+        .await
+        .expect(200);
+    let slug = r.body["settings"]["public_slug"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    send_hit(
+        &srv,
+        "203.0.113.10",
+        json!({"s": "alpha", "k": "pv", "u": "https://alpha.example/", "r": "https://intranet.example/secret-plan"}),
+    )
+    .await;
+    srv.flush();
+
+    let path = |q: &str| format!("/api/v1/share/{slug}/summary?period=today&filter={q}");
+    srv.anon(reqwest::Method::GET, &path("country:is_not:XX"))
+        .await
+        .expect(200);
+    for f in [
+        "referrer:contains:secret",
+        "%20referrer:contains:secret",
+        "referrer%20:contains:secret",
+        "%09referrer:is:https://intranet.example/secret-plan",
+    ] {
+        srv.anon(reqwest::Method::GET, &path(f)).await.problem(404);
+    }
+    for p in [
+        format!("/api/v1/share/{slug}/breakdown/referrer?period=today"),
+        format!("/api/v1/share/{slug}/trending?period=today&dimension=referrer"),
+        format!("/api/v1/share/{slug}/breakdown/page?period=today&filter=%20referrer:contains:s"),
+    ] {
+        srv.anon(reqwest::Method::GET, &p).await.problem(404);
+    }
+
+    // Enabled by the owner, the filter works.
+    owner
+        .patch("/api/v1/sites/alpha", json!({"public_referrers": true}))
+        .await
+        .expect(200);
+    let r = srv
+        .anon(reqwest::Method::GET, &path("%20referrer:contains:secret"))
+        .await
+        .expect(200);
+    assert_eq!(r.body["summary"]["visitors"]["value"], 1.0, "{}", r.body);
+    srv.stop().await;
+}
+
 // ---------------------------------------------------------------------------
 // 10. Server-side counting
 

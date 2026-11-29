@@ -21,7 +21,7 @@ use super::stats::{
 };
 use super::{ApiError, ApiResult, ApiState};
 use crate::sites::Site;
-use crate::stats::filter::Dimension;
+use crate::stats::filter::{Dimension, Filter};
 use crate::stats::{self, SiteRef};
 
 pub fn routes() -> OpenApiRouter<ApiState> {
@@ -78,7 +78,11 @@ fn guard_referrers(site: &Site, p: &Params, dim: Option<Dimension>) -> ApiResult
     if site.public_referrers {
         return Ok(());
     }
-    let filtered = p.all("filter").iter().any(|f| f.starts_with("referrer:"));
+    // Parse the filters the way the query will (which trims the dimension
+    // name), rather than matching the raw text. Unparseable filters are
+    // rejected by the query.
+    let filtered = Filter::parse_all(&p.all("filter"))
+        .is_ok_and(|fs| fs.iter().any(|f| f.dim == Dimension::Referrer));
     if filtered || dim == Some(Dimension::Referrer) {
         return Err(ApiError::not_found("dimension"));
     }
