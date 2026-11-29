@@ -93,6 +93,9 @@ a { color: var(--accent); }
 code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; }
 
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+/* Headings and regions focused by the app after navigation (not by the
+   user) don't need a ring; interactive controls keep theirs. */
+h1[tabindex="-1"]:focus, main[tabindex="-1"]:focus { outline: none; }
 
 .skip {
   position: absolute; left: 8px; top: -40px; z-index: 100;
