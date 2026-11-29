@@ -41,6 +41,11 @@ jobs:
           unzip -q /tmp/shell.zip -d /opt
           echo "CHROME=/opt/chrome-headless-shell-linux64/chrome-headless-shell" >> "$GITHUB_ENV"
           sudo apt-get update -q && sudo apt-get install -yq libnss3 libgbm1 libasound2t64 || true
+      # axe-core for tests/a11y.rs: pinned and checksummed, test-time only.
+      - name: Fetch axe-core
+        run: |
+          scripts/fetch-axe.sh "$RUNNER_TEMP/axe/axe.min.js"
+          echo "AXE_JS=$RUNNER_TEMP/axe/axe.min.js" >> "$GITHUB_ENV"
       - run: cargo test --all-targets --locked
 
   script-size:

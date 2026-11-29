@@ -1,0 +1,24 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Harness self-test: known violations (missing alt text, low contrast, an
+     unnamed button, an unlabelled input) and a too-wide element. -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bad fixture</title>
+<link rel="stylesheet" href="/__a11y/fixture-bad.css">
+</head>
+<body>
+<div id="app">
+  <main id="main">
+    <h1>Inaccessible page</h1>
+    <img src="/__a11y/missing.png">
+    <p class="faint">Barely visible text</p>
+    <button type="button"></button>
+    <input type="text">
+    <div class="wide">Too wide for a phone</div>
+  </main>
+</div>
+</body>
+</html>
