@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Pagemeter: self-hosted, privacy-friendly web analytics.
+//!
+//! See `docs/SPEC.md` for the specification this crate implements.
+
+#![forbid(unsafe_code)]
+
+pub mod bench;
+pub mod bots;
+pub mod classify;
+pub mod cli;
+pub mod config;
+pub mod db;
+pub mod geo;
+pub mod ingest;
+pub mod metrics;
+pub mod model;
+pub mod normalize;
+pub mod server;
+pub mod sites;
+pub mod ua;
