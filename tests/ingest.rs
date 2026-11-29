@@ -261,7 +261,7 @@ async fn visits_are_classified_and_attributed() {
         Some("https://www.google.de/search")
     );
     assert_eq!(
-        r[0].flags, 7,
+        r[0].flags, 23,
         "visit start + first visit + first view of the page"
     );
     assert_eq!(r[0].visit_id, r[0].id);
@@ -272,7 +272,7 @@ async fn visits_are_classified_and_attributed() {
     assert_eq!(r[0].language.as_deref(), Some("et"));
     assert_eq!(r[1].path, "/pricing");
     assert_eq!(r[1].visit_id, r[0].visit_id, "same visit");
-    assert_eq!(r[1].flags, 6, "not a visit start");
+    assert_eq!(r[1].flags, 22, "not a visit start");
     assert_eq!(r[1].source, "Google", "attributed to the visit's source");
     // B
     assert_eq!(r[2].channel, 6);

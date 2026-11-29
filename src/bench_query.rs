@@ -65,13 +65,41 @@ fn source(rng: &mut Rng) -> (Source, Option<String>, Campaign) {
     };
     match rng.below(100) {
         0..=34 => (s(Channel::Direct, "Direct"), None, Campaign::default()),
-        35..=59 => (s(Channel::Search, "Google"), Some("https://www.google.com/".into()), Campaign::default()),
-        60..=64 => (s(Channel::Search, "Bing"), Some("https://www.bing.com/".into()), Campaign::default()),
-        65..=69 => (s(Channel::Search, "DuckDuckGo"), Some("https://duckduckgo.com/".into()), Campaign::default()),
-        70..=74 => (s(Channel::Social, "Hacker News"), Some("https://news.ycombinator.com/".into()), Campaign::default()),
-        75..=77 => (s(Channel::Social, "Reddit"), Some("https://www.reddit.com/r/rust".into()), Campaign::default()),
-        78..=80 => (s(Channel::Ai, "ChatGPT"), Some("https://chatgpt.com/".into()), Campaign::default()),
-        81..=82 => (s(Channel::Ai, "Claude"), Some("https://claude.ai/".into()), Campaign::default()),
+        35..=59 => (
+            s(Channel::Search, "Google"),
+            Some("https://www.google.com/".into()),
+            Campaign::default(),
+        ),
+        60..=64 => (
+            s(Channel::Search, "Bing"),
+            Some("https://www.bing.com/".into()),
+            Campaign::default(),
+        ),
+        65..=69 => (
+            s(Channel::Search, "DuckDuckGo"),
+            Some("https://duckduckgo.com/".into()),
+            Campaign::default(),
+        ),
+        70..=74 => (
+            s(Channel::Social, "Hacker News"),
+            Some("https://news.ycombinator.com/".into()),
+            Campaign::default(),
+        ),
+        75..=77 => (
+            s(Channel::Social, "Reddit"),
+            Some("https://www.reddit.com/r/rust".into()),
+            Campaign::default(),
+        ),
+        78..=80 => (
+            s(Channel::Ai, "ChatGPT"),
+            Some("https://chatgpt.com/".into()),
+            Campaign::default(),
+        ),
+        81..=82 => (
+            s(Channel::Ai, "Claude"),
+            Some("https://claude.ai/".into()),
+            Campaign::default(),
+        ),
         83..=87 => {
             let c = Campaign {
                 source: Some("newsletter".into()),
@@ -92,7 +120,11 @@ fn source(rng: &mut Rng) -> (Source, Option<String>, Campaign) {
         }
         _ => {
             let host = format!("blog{}.example.org", rng.zipf(2000));
-            (s(Channel::Website, &host), Some(format!("https://{host}/posts/{}", rng.below(50))), Campaign::default())
+            (
+                s(Channel::Website, &host),
+                Some(format!("https://{host}/posts/{}", rng.below(50))),
+                Campaign::default(),
+            )
         }
     }
 }
@@ -101,7 +133,10 @@ fn source(rng: &mut Rng) -> (Source, Option<String>, Campaign) {
 /// number) into site `site_id`.
 fn generate(conn: &Connection, site_id: i64, hits: u64, end_day: i64) -> Result<u64, BoxError> {
     let mut rng = Rng::new(0xbe7c);
-    let uas: Vec<UaInfo> = UAS.iter().map(|u| crate::ua::parse(u, &ClientHints::default())).collect();
+    let uas: Vec<UaInfo> = UAS
+        .iter()
+        .map(|u| crate::ua::parse(u, &ClientHints::default()))
+        .collect();
     let per_day = (hits / 365).max(1);
     let mut recorder = Recorder::new();
     let mut written = 0u64;
@@ -109,7 +144,8 @@ fn generate(conn: &Connection, site_id: i64, hits: u64, end_day: i64) -> Result<
     for day in (end_day - 364)..=end_day {
         // Weekly seasonality and a slow upward trend.
         let weekday = day.rem_euclid(7);
-        let factor = if weekday >= 5 { 0.7 } else { 1.1 } * (0.8 + 0.4 * (day - end_day + 365) as f64 / 365.0);
+        let factor = if weekday >= 5 { 0.7 } else { 1.1 }
+            * (0.8 + 0.4 * (day - end_day + 365) as f64 / 365.0);
         let target = (per_day as f64 * factor) as u64;
         let mut day_hits: Vec<PendingHit> = Vec::with_capacity(target as usize + 64);
         while (day_hits.len() as u64) < target {
@@ -127,19 +163,28 @@ fn generate(conn: &Connection, site_id: i64, hits: u64, end_day: i64) -> Result<
                 let pages = 1 + rng.zipf(8);
                 for p in 0..pages {
                     let page = rng.zipf(3000);
-                    let section = ["docs", "blog", "guides", "changelog", "pricing", "about"][(page % 6) as usize];
+                    let section = ["docs", "blog", "guides", "changelog", "pricing", "about"]
+                        [(page % 6) as usize];
                     day_hits.push(PendingHit {
                         site_id,
                         ts: t,
                         epoch: day,
                         visitor,
                         kind: Kind::Pageview,
-                        path: if page == 0 { "/".into() } else { format!("/{section}/page-{page}") },
+                        path: if page == 0 {
+                            "/".into()
+                        } else {
+                            format!("/{section}/page-{page}")
+                        },
                         title: Some(format!("Page {page}")),
                         event: None,
                         source: src.clone(),
                         referrer: if p == 0 { referrer.clone() } else { None },
-                        campaign: if p == 0 { campaign.clone() } else { Campaign::default() },
+                        campaign: if p == 0 {
+                            campaign.clone()
+                        } else {
+                            Campaign::default()
+                        },
                         ua: ua.clone(),
                         device: Device::from_width(Some(width)),
                         width: width_bucket(Some(width)),
@@ -150,7 +195,15 @@ fn generate(conn: &Connection, site_id: i64, hits: u64, end_day: i64) -> Result<
                     if rng.chance(8) {
                         let mut ev = day_hits.last().unwrap().clone();
                         ev.kind = Kind::Event;
-                        ev.event = Some(["signup", "download-mac", "download-linux", "outbound:github.com"][rng.below(4) as usize].into());
+                        ev.event = Some(
+                            [
+                                "signup",
+                                "download-mac",
+                                "download-linux",
+                                "outbound:github.com",
+                            ][rng.below(4) as usize]
+                                .into(),
+                        );
                         ev.ts += 5;
                         day_hits.push(ev);
                     }
@@ -167,10 +220,16 @@ fn generate(conn: &Connection, site_id: i64, hits: u64, end_day: i64) -> Result<
         recorder.prune((day + 1) * 86_400);
         written += day_hits.len() as u64;
         if day.rem_euclid(30) == 0 {
-            eprint!("\rgenerating: {written} hits ({:.0} s)", started.elapsed().as_secs_f64());
+            eprint!(
+                "\rgenerating: {written} hits ({:.0} s)",
+                started.elapsed().as_secs_f64()
+            );
         }
     }
-    eprintln!("\rgenerated {written} hits in {:.0} s            ", started.elapsed().as_secs_f64());
+    eprintln!(
+        "\rgenerated {written} hits in {:.0} s            ",
+        started.elapsed().as_secs_f64()
+    );
     Ok(written)
 }
 
@@ -185,14 +244,19 @@ fn p95(mut v: Vec<Duration>) -> Duration {
 }
 
 /// The widget queries of one dashboard load. Returns (name, duration).
-fn dashboard(conn: &Connection, site: &SiteRef, q: &Query) -> Result<Vec<(String, Duration)>, BoxError> {
+fn dashboard(
+    conn: &Connection,
+    site: &SiteRef,
+    q: &Query,
+) -> Result<Vec<(String, Duration)>, BoxError> {
     let mut out = Vec::new();
-    let mut time = |name: &str, f: &mut dyn FnMut() -> Result<(), BoxError>| -> Result<(), BoxError> {
-        let t = Instant::now();
-        f()?;
-        out.push((name.to_string(), t.elapsed()));
-        Ok(())
-    };
+    let mut time =
+        |name: &str, f: &mut dyn FnMut() -> Result<(), BoxError>| -> Result<(), BoxError> {
+            let t = Instant::now();
+            f()?;
+            out.push((name.to_string(), t.elapsed()));
+            Ok(())
+        };
     time("summary", &mut || {
         stats::summary(conn, site, q)?;
         Ok(())
@@ -226,8 +290,13 @@ fn dashboard(conn: &Connection, site: &SiteRef, q: &Query) -> Result<Vec<(String
 }
 
 pub fn run(args: &BenchArgs) -> Result<Vec<String>, BoxError> {
-    let tmp = tempfile::Builder::new().prefix("pagemeter-qbench").tempdir()?;
-    let path = args.query_db.clone().unwrap_or_else(|| tmp.path().join("query.db"));
+    let tmp = tempfile::Builder::new()
+        .prefix("pagemeter-qbench")
+        .tempdir()?;
+    let path = args
+        .query_db
+        .clone()
+        .unwrap_or_else(|| tmp.path().join("query.db"));
     let reuse = path.exists();
     let mut conn = crate::db::open(&path)?;
     let site_id = match crate::sites::find(&conn, "qbench")? {
@@ -244,17 +313,27 @@ pub fn run(args: &BenchArgs) -> Result<Vec<String>, BoxError> {
     };
     let now = jiff::Timestamp::now().as_second();
     let end_day = now.div_euclid(86_400) - 1;
-    let rows: i64 = conn.query_row("SELECT count(*) FROM hits WHERE site_id = ?", [site_id], |r| r.get(0))?;
+    let rows: i64 = conn.query_row(
+        "SELECT count(*) FROM hits WHERE site_id = ?",
+        [site_id],
+        |r| r.get(0),
+    )?;
     let rows = if reuse && rows > 0 {
         println!("query bench: reusing {} with {rows} hits", path.display());
         rows as u64
     } else {
         conn.execute_batch("PRAGMA synchronous = OFF;")?;
         let n = generate(&conn, site_id, args.query_hits, end_day)?;
-        conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA wal_checkpoint(TRUNCATE); ANALYZE;")?;
+        conn.execute_batch(
+            "PRAGMA synchronous = NORMAL; PRAGMA wal_checkpoint(TRUNCATE); ANALYZE;",
+        )?;
         n
     };
-    let (last_ts,): (i64,) = conn.query_row("SELECT max(ts) FROM hits WHERE site_id = ?", [site_id], |r| Ok((r.get(0)?,)))?;
+    let (last_ts,): (i64,) = conn.query_row(
+        "SELECT max(ts) FROM hits WHERE site_id = ?",
+        [site_id],
+        |r| Ok((r.get(0)?,)),
+    )?;
 
     let page_size: i64 = conn.pragma_query_value(None, "page_size", |r| r.get(0))?;
     let pages: i64 = conn.pragma_query_value(None, "page_count", |r| r.get(0))?;
@@ -322,7 +401,10 @@ pub fn run(args: &BenchArgs) -> Result<Vec<String>, BoxError> {
         }
         let p = ms(p95(samples));
         let (sw, sd) = slowest.unwrap();
-        println!("{name}: widget p95 {p:.0} ms (target {target:.0} ms), slowest {sw} {:.0} ms", ms(sd));
+        println!(
+            "{name}: widget p95 {p:.0} ms (target {target:.0} ms), slowest {sw} {:.0} ms",
+            ms(sd)
+        );
         if p >= target && rows >= 10_000_000 {
             failures.push(format!("{name}: p95 {p:.0} ms ≥ {target:.0} ms"));
         }

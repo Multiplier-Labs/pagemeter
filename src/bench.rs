@@ -358,7 +358,11 @@ pub fn run(args: BenchArgs) -> Result<(), BoxError> {
         Ok(())
     } else {
         println!("targets MISSED: {}", failures.join("; "));
-        if args.check { Err("benchmark targets missed".into()) } else { Ok(()) }
+        if args.check {
+            Err("benchmark targets missed".into())
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -501,7 +505,9 @@ fn run_ingest(args: &BenchArgs) -> Result<Vec<String>, BoxError> {
         failures.push(format!("{per_hit:.1} bytes/hit > {TARGET_BYTES_PER_HIT}"));
     }
     if failures.is_empty() {
-        println!("ingestion targets: met (≥ {TARGET_RATE} hits/s, p99 < {TARGET_P99_MS} ms, ≤ {TARGET_BYTES_PER_HIT} bytes/hit)");
+        println!(
+            "ingestion targets: met (≥ {TARGET_RATE} hits/s, p99 < {TARGET_P99_MS} ms, ≤ {TARGET_BYTES_PER_HIT} bytes/hit)"
+        );
     }
     Ok(failures)
 }

@@ -40,6 +40,7 @@ pub const HIT_VISIT_START: u8 = 1;
 pub const HIT_FIRST_VISIT: u8 = 2;
 pub const HIT_FIRST_PAGE: u8 = 4;
 pub const HIT_FIRST_EVENT: u8 = 8;
+pub const HIT_FIRST_PATH: u8 = 16;
 
 pub const VISIT_FIRST: u8 = 1;
 pub const VISIT_FIRST_CHANNEL: u8 = 2;
@@ -85,6 +86,8 @@ struct DaySeen {
     /// Exit pages of the visitor's finished visits.
     exits: Vec<i64>,
     paths: Vec<i64>,
+    /// Paths with any hit (page view or event).
+    any_paths: Vec<i64>,
     events: Vec<i64>,
 }
 
@@ -375,6 +378,9 @@ impl Recorder {
         }
         if visit.flags & VISIT_FIRST != 0 {
             flags |= HIT_FIRST_VISIT;
+        }
+        if first(&mut seen.any_paths, path_id) {
+            flags |= HIT_FIRST_PATH;
         }
         match hit.kind {
             Kind::Pageview => {

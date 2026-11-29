@@ -124,7 +124,10 @@ impl Dimension {
     }
 
     fn is_path(self) -> bool {
-        matches!(self, Dimension::Page | Dimension::EntryPage | Dimension::ExitPage)
+        matches!(
+            self,
+            Dimension::Page | Dimension::EntryPage | Dimension::ExitPage
+        )
     }
 }
 
@@ -185,16 +188,26 @@ impl Filter {
     pub fn parse(s: &str) -> Result<Filter, FilterError> {
         let mut parts = s.splitn(3, ':');
         let (Some(dim), Some(op), Some(value)) = (parts.next(), parts.next(), parts.next()) else {
-            return Err(FilterError(format!("filter {s:?} isn't <dimension>:<op>:<value>")));
+            return Err(FilterError(format!(
+                "filter {s:?} isn't <dimension>:<op>:<value>"
+            )));
         };
         let dim: Dimension = dim.trim().parse()?;
         let op = match op.trim() {
             "is" => Op::Is,
             "is_not" | "isnot" | "not" => Op::IsNot,
             "contains" => Op::Contains,
-            other => return Err(FilterError(format!("unknown filter op {other:?} (use is, is_not or contains)"))),
+            other => {
+                return Err(FilterError(format!(
+                    "unknown filter op {other:?} (use is, is_not or contains)"
+                )));
+            }
         };
-        let values: Vec<String> = value.split('|').map(|v| v.to_string()).filter(|v| !v.is_empty()).collect();
+        let values: Vec<String> = value
+            .split('|')
+            .map(|v| v.to_string())
+            .filter(|v| !v.is_empty())
+            .collect();
         if values.is_empty() {
             return Err(FilterError(format!("filter {s:?} has no value")));
         }
@@ -223,7 +236,13 @@ impl Filter {
 
 impl fmt::Display for Filter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}:{}", self.dim, self.op.as_str(), self.values.join("|"))
+        write!(
+            f,
+            "{}:{}:{}",
+            self.dim,
+            self.op.as_str(),
+            self.values.join("|")
+        )
     }
 }
 
@@ -347,10 +366,16 @@ pub fn channel_names() -> Vec<(u8, &'static str)> {
 }
 
 pub fn device_names() -> Vec<(u8, &'static str)> {
-    [Device::Unknown, Device::Phone, Device::Tablet, Device::Laptop, Device::Desktop]
-        .into_iter()
-        .map(|d| (d as u8, d.as_str()))
-        .collect()
+    [
+        Device::Unknown,
+        Device::Phone,
+        Device::Tablet,
+        Device::Laptop,
+        Device::Desktop,
+    ]
+    .into_iter()
+    .map(|d| (d as u8, d.as_str()))
+    .collect()
 }
 
 /// `column IN (…)` for a code list.
@@ -375,7 +400,9 @@ fn column_match(a: &str, f: &Filter, scope: &Scope) -> Sql {
         s.push(")");
     };
     let per_site = |s: &mut Sql, col: &str, table: &str, expr: &str| {
-        s.push(&format!("{a}.{col} IN (SELECT id FROM {table} WHERE site_id = "));
+        s.push(&format!(
+            "{a}.{col} IN (SELECT id FROM {table} WHERE site_id = "
+        ));
         s.param(scope.site_id);
         s.push(" AND ");
         s.append(text_match(expr, f, false));
@@ -387,15 +414,69 @@ fn column_match(a: &str, f: &Filter, scope: &Scope) -> Sql {
         Dimension::ExitPage => per_site(&mut s, "exit_path_id", "paths", "path"),
         Dimension::Event => per_site(&mut s, "event_id", "event_names", "name"),
         Dimension::Source => sub(&mut s, "source_id", "SELECT id FROM sources", "name", false),
-        Dimension::Referrer => sub(&mut s, "referrer_id", "SELECT id FROM referrers", "url", false),
-        Dimension::UtmSource => sub(&mut s, "campaign_id", "SELECT id FROM campaigns", "source", false),
-        Dimension::UtmMedium => sub(&mut s, "campaign_id", "SELECT id FROM campaigns", "medium", false),
-        Dimension::UtmCampaign => sub(&mut s, "campaign_id", "SELECT id FROM campaigns", "campaign", false),
-        Dimension::UtmContent => sub(&mut s, "campaign_id", "SELECT id FROM campaigns", "content", false),
-        Dimension::UtmTerm => sub(&mut s, "campaign_id", "SELECT id FROM campaigns", "term", false),
-        Dimension::Country => sub(&mut s, "location_id", "SELECT id FROM locations", "country", true),
-        Dimension::Region => sub(&mut s, "location_id", "SELECT id FROM locations", "region", true),
-        Dimension::Browser => sub(&mut s, "browser_id", "SELECT id FROM browsers", "name", false),
+        Dimension::Referrer => sub(
+            &mut s,
+            "referrer_id",
+            "SELECT id FROM referrers",
+            "url",
+            false,
+        ),
+        Dimension::UtmSource => sub(
+            &mut s,
+            "campaign_id",
+            "SELECT id FROM campaigns",
+            "source",
+            false,
+        ),
+        Dimension::UtmMedium => sub(
+            &mut s,
+            "campaign_id",
+            "SELECT id FROM campaigns",
+            "medium",
+            false,
+        ),
+        Dimension::UtmCampaign => sub(
+            &mut s,
+            "campaign_id",
+            "SELECT id FROM campaigns",
+            "campaign",
+            false,
+        ),
+        Dimension::UtmContent => sub(
+            &mut s,
+            "campaign_id",
+            "SELECT id FROM campaigns",
+            "content",
+            false,
+        ),
+        Dimension::UtmTerm => sub(
+            &mut s,
+            "campaign_id",
+            "SELECT id FROM campaigns",
+            "term",
+            false,
+        ),
+        Dimension::Country => sub(
+            &mut s,
+            "location_id",
+            "SELECT id FROM locations",
+            "country",
+            true,
+        ),
+        Dimension::Region => sub(
+            &mut s,
+            "location_id",
+            "SELECT id FROM locations",
+            "region",
+            true,
+        ),
+        Dimension::Browser => sub(
+            &mut s,
+            "browser_id",
+            "SELECT id FROM browsers",
+            "name",
+            false,
+        ),
         Dimension::BrowserVersion => sub(
             &mut s,
             "browser_id",
@@ -412,8 +493,14 @@ fn column_match(a: &str, f: &Filter, scope: &Scope) -> Sql {
             false,
         ),
         Dimension::Language => s.append(text_match(&format!("{a}.language"), f, true)),
-        Dimension::Channel => s.append(code_list(&format!("{a}.channel"), &codes(f, &channel_names()))),
-        Dimension::Device => s.append(code_list(&format!("{a}.device"), &codes(f, &device_names()))),
+        Dimension::Channel => s.append(code_list(
+            &format!("{a}.channel"),
+            &codes(f, &channel_names()),
+        )),
+        Dimension::Device => s.append(code_list(
+            &format!("{a}.device"),
+            &codes(f, &device_names()),
+        )),
     }
     s
 }
@@ -427,7 +514,11 @@ fn nullable_column(dim: Dimension) -> Option<&'static str> {
         | Dimension::UtmMedium
         | Dimension::UtmCampaign
         | Dimension::UtmContent
-        | Dimension::UtmTerm => Some(if dim == Dimension::Referrer { "referrer_id" } else { "campaign_id" }),
+        | Dimension::UtmTerm => Some(if dim == Dimension::Referrer {
+            "referrer_id"
+        } else {
+            "campaign_id"
+        }),
         Dimension::Language => Some("language"),
         Dimension::Event => Some("event_id"),
         Dimension::EntryPage => Some("entry_path_id"),
@@ -440,7 +531,9 @@ fn nullable_column(dim: Dimension) -> Option<&'static str> {
 /// hit's visit via `h.visit_id`).
 fn visit_includes(visit_col: &str, f: &Filter, scope: &Scope) -> Sql {
     let mut s = Sql::default();
-    s.push(&format!("{visit_col} IN (SELECT x.visit_id FROM hits x WHERE x.site_id = "));
+    s.push(&format!(
+        "{visit_col} IN (SELECT x.visit_id FROM hits x WHERE x.site_id = "
+    ));
     s.param(scope.site_id);
     s.push(" AND x.ts >= ");
     s.param(scope.start);
@@ -463,7 +556,14 @@ fn hit_visit_matches(f: &Filter, scope: &Scope) -> Sql {
     s.push(" AND y.start_ts < ");
     s.param(scope.end);
     s.push(" AND ");
-    s.append(column_match("y", &Filter { op: positive(f.op), ..f.clone() }, scope));
+    s.append(column_match(
+        "y",
+        &Filter {
+            op: positive(f.op),
+            ..f.clone()
+        },
+        scope,
+    ));
     s.push(")");
     s
 }
@@ -480,8 +580,12 @@ pub fn compile(table: Table, f: &Filter, scope: &Scope) -> Sql {
     };
     let negate = f.op == Op::IsNot;
     let (alias, mut pred) = match (table, f.dim) {
-        (Table::Visits, Dimension::Page | Dimension::Event) => ("v", visit_includes("v.id", &pos, scope)),
-        (Table::Hits, Dimension::EntryPage | Dimension::ExitPage) => ("h", hit_visit_matches(&pos, scope)),
+        (Table::Visits, Dimension::Page | Dimension::Event) => {
+            ("v", visit_includes("v.id", &pos, scope))
+        }
+        (Table::Hits, Dimension::EntryPage | Dimension::ExitPage) => {
+            ("h", hit_visit_matches(&pos, scope))
+        }
         (Table::Hits, Dimension::Event) => {
             // Events match by name; page views by their visit.
             let mut s = Sql::default();
@@ -500,7 +604,10 @@ pub fn compile(table: Table, f: &Filter, scope: &Scope) -> Sql {
         let direct_column = !matches!(
             (table, f.dim),
             (Table::Visits, Dimension::Page | Dimension::Event)
-                | (Table::Hits, Dimension::EntryPage | Dimension::ExitPage | Dimension::Event)
+                | (
+                    Table::Hits,
+                    Dimension::EntryPage | Dimension::ExitPage | Dimension::Event
+                )
         );
         match nullable_column(f.dim).filter(|_| direct_column) {
             Some(col) => {
@@ -535,7 +642,10 @@ mod tests {
     #[test]
     fn parses_filters() {
         let f = Filter::parse("page:is:/docs/*").unwrap();
-        assert_eq!((f.dim, f.op, f.values.clone()), (Dimension::Page, Op::Is, vec!["/docs/*".to_string()]));
+        assert_eq!(
+            (f.dim, f.op, f.values.clone()),
+            (Dimension::Page, Op::Is, vec!["/docs/*".to_string()])
+        );
         let f = Filter::parse("referrer:contains:https://a.example/x:y").unwrap();
         assert_eq!(f.values, vec!["https://a.example/x:y"]);
         let f = Filter::parse("country:is_not:EE|FI").unwrap();
@@ -564,6 +674,6 @@ mod tests {
         let f = Filter::parse("channel:is:Search|ai").unwrap();
         assert_eq!(codes(&f, &channel_names()), vec![2, 5]);
         let f = Filter::parse("device:contains:top").unwrap();
-        assert_eq!(codes(&f, &device_names()), vec![3]);
+        assert_eq!(codes(&f, &device_names()), vec![3, 4], "laptop, desktop");
     }
 }
