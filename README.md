@@ -16,9 +16,9 @@ SQLite file, with a built-in MCP server so your AI assistant can answer
 - **AI-native**: a read-only MCP server over Streamable HTTP and stdio, next
   to a REST API and a fast, accessible dashboard.
 
-> **Status: in development.** Pagemeter 1.0 is a new implementation, written
+> **Status: in development.** Pagemeter 0.2 is a new implementation, written
 > from scratch against the [specification](docs/SPEC.md). Nothing is released
-> yet. The earlier 0.x line is archived at
+> yet. The earlier 0.1 line is archived at
 > [Multiplier-Labs/pagemeter-legacy](https://github.com/Multiplier-Labs/pagemeter-legacy)
 > and is unrelated code under a different licence.
 

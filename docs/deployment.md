@@ -276,25 +276,17 @@ newer version. Pagemeter follows semantic versioning; see
 
 ## Moving from Pagemeter 0.1
 
-Pagemeter 1.0 can't open a 0.1 database. History and users move over
-without a gap:
+Pagemeter 0.2 can't open a 0.1 database. History and users move over with a
+one-off converter (kept outside this repository; see SPEC §13.3) that writes
+[Pagemeter's NDJSON format](data-format.md), and `pagemeter import`:
 
-1. Run 1.0 next to 0.1 (a new subdomain or port) and create the same sites
-   with the same time zones.
-2. At a chosen time *T*, switch every site's snippet to the 1.0 one. From
-   *T*, 1.0 receives live traffic.
-3. After 24 hours (when cached pages with the old snippet have expired),
-   export 0.1's data **before *T*** with the separate converter, which
-   writes Pagemeter's NDJSON import format, and import it:
-
-   ```sh
-   pagemeter import --site blog blog-history.ndjson
-   ```
-
-   Imported users are created without a password; the import prints a
-   one-time link (valid 72 hours) for each to set one.
-4. Check that page views and events per day match 0.1 exactly.
-5. Keep a backup of the 0.1 database and binary, then retire 0.1.
-
-The converter and the migration report live outside this repository. The
-format is in [data-format.md](data-format.md).
+1. Back up the 0.1 database and binary.
+2. Stop 0.1, convert its data, install 0.2 at the same address, create the
+   same sites with the same time zones, and import (`pagemeter import --site
+   CODE FILE.ndjson`). Imported users get one-time links to set a password.
+3. At the same time, switch every site's snippet to the 0.2 one
+   (`<script defer data-site="CODE" src="https://…/p.js"></script>`): 0.2
+   doesn't answer 0.1's tracking endpoints.
+4. Check that page views and events per day match 0.1 exactly (the import
+   report lists them).
+5. Keep the backup.

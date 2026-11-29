@@ -52,8 +52,8 @@ Empty strings mean "unknown". Unknown fields are ignored.
 
 ### Complete and raw rows
 
-- **Complete rows** have `visit`, `hit_flags` and `visit_flags` (any 1.x
-  export). They're imported exactly: an export imported into an empty
+- **Complete rows** have `visit`, `hit_flags` and `visit_flags` (any export
+  from 0.2 on). They're imported exactly: an export imported into an empty
   site gives identical statistics.
 - **Raw rows** carry only what any analytics history has. The importer
   fills in the rest: visits from `group` with the 30-minute rule (without

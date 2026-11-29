@@ -1,6 +1,6 @@
 # Contributing to Pagemeter
 
-Thanks for your interest! Pagemeter 1.0 is being built against
+Thanks for your interest! Pagemeter 0.2 is being built against
 [docs/SPEC.md](docs/SPEC.md). Read it before you start, and open an issue
 before large changes.
 
@@ -8,7 +8,7 @@ before large changes.
 
 Pagemeter is an original implementation. When working on it, **do not read,
 copy, translate or consult the source code of other web analytics products**,
-including the archived Pagemeter 0.x and GoatCounter. That covers code,
+including the archived Pagemeter 0.1 and GoatCounter. That covers code,
 schemas, parameter lists, signature tables, tracking scripts and test fixtures.
 
 Allowed inputs are the specification, public standards (RFCs, WHATWG/W3C,

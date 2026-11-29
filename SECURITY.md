@@ -19,12 +19,12 @@ disclosing the issue.
 
 | Version | Supported |
 |---|---|
-| Latest 1.x release | Yes |
-| Earlier 1.x releases | Upgrade to the latest; fixes aren't backported |
-| 0.x (`pagemeter-legacy`) | No (archived) |
+| Latest release (0.2.x) | Yes |
+| Earlier releases | Upgrade to the latest; fixes aren't backported |
+| 0.1 (`pagemeter-legacy`) | No (archived) |
 
-Pagemeter follows semantic versioning; upgrades within 1.x migrate the
-database automatically.
+Pagemeter follows semantic versioning; every upgrade migrates the database
+automatically.
 
 ## Scope
 

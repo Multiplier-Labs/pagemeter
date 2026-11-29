@@ -1,8 +1,8 @@
 # Pagemeter — Product and Technical Specification
 
-Version 1.0 · 2026-11-29 · Multiplier Labs
+Version 0.2 · 2026-11-29 · Multiplier Labs
 
-This document defines Pagemeter 1.0, a new implementation written from
+This document defines Pagemeter 0.2, a new implementation written from
 scratch. It describes *what* the software does and the constraints it must
 meet. It deliberately leaves most internal design (storage layout, module
 structure, algorithms) to the implementer.
@@ -13,12 +13,12 @@ structure, algorithms) to the implementer.
 
 ### 0.1 Clean-room implementation
 
-Pagemeter 1.0 is an original work. It doesn't derive from Pagemeter 0.1 or
+Pagemeter 0.2 is an original work. It doesn't derive from Pagemeter 0.1 or
 from any other analytics product.
 
 - Implementers **must not** read, copy, translate or consult the source code of
-  Pagemeter 0.x, GoatCounter, or any other web analytics product while building
-  Pagemeter 1.0. This includes schemas, parameter lists, regex tables, tracking
+  Pagemeter 0.1, GoatCounter, or any other web analytics product while building
+  Pagemeter 0.2. This includes schemas, parameter lists, regex tables, tracking
   scripts and test fixtures.
 - This specification, public standards (RFCs, WHATWG/W3C specs, IANA
   registries), public vendor documentation (for example, how a search engine or
@@ -28,18 +28,18 @@ from any other analytics product.
   referrer categories, are compiled independently from public documentation
   and observed traffic. Each list's sources are noted in a comment.
 - The repository starts with a fresh history. No code, history or tests are
-  imported from the archived 0.x repository.
+  imported from the archived 0.1 repository.
 - Brand assets (name, logos, icons, colours) belong to Multiplier Labs and
   carry over.
-- The dashboard keeps the visual look of 0.x. That look is taken only from
-  screenshots of the 0.x dashboard, never from its stylesheets, templates or
-  code; the 1.0 dashboard is written from scratch.
+- The dashboard keeps the visual look of 0.1. That look is taken only from
+  screenshots of the 0.1 dashboard, never from its stylesheets, templates or
+  code; the 0.2 dashboard is written from scratch.
 - Third-party crates and libraries are fine. Their licences must be compatible
   with §0.2, which `cargo deny` checks in CI.
 
 ### 0.2 Licence
 
-Pagemeter 1.0 is dual-licensed **MIT OR Apache-2.0**, at the user's option.
+Pagemeter 0.2 is dual-licensed **MIT OR Apache-2.0**, at the user's option.
 This is the Rust ecosystem convention:
 
 - It's permissive. Anyone can self-host, modify, embed or build on Pagemeter,
@@ -58,13 +58,13 @@ under the same terms (inbound = outbound, stated in `CONTRIBUTING.md`, no CLA).
 ### 0.3 Non-goals
 
 - **No compatibility** with GoatCounter, Plausible, Umami, Google Analytics or
-  Pagemeter 0.x: no tracking tags, endpoints, file formats or databases.
-  Pagemeter 1.0 defines its own interfaces.
+  Pagemeter 0.1: no tracking tags, endpoints, file formats or databases.
+  Pagemeter 0.2 defines its own interfaces.
 - No cookies, local storage identifiers or fingerprinting of any kind.
 - No session replay, heatmaps, scroll tracking or form analytics.
 - No per-user identity or cross-day visitor linking. It's impossible by design.
-- No hosted multi-tenant SaaS features (billing, sign-up, organisations) in 1.0.
-- No funnels, goals with conversion paths, or cohort analysis in 1.0. These are
+- No hosted multi-tenant SaaS features (billing, sign-up, organisations) in 0.2.
+- No funnels, goals with conversion paths, or cohort analysis in 0.2. These are
   candidates for later versions (§16).
 
 ---
@@ -101,7 +101,7 @@ week?" directly.
 ### 1.3 Users
 
 - **Site owner / operator**: installs, configures sites and reads the dashboard.
-- **Viewer**: a teammate who reads the dashboard. The role exists in 1.0 (§9.2).
+- **Viewer**: a teammate who reads the dashboard. The role exists in 0.2 (§9.2).
 - **AI assistant**: reads stats through MCP using a read token.
 - **Backend service**: sends server-side events using a count token.
 - **Public**: may view a site's dashboard if the owner makes it public
@@ -551,7 +551,7 @@ contain private paths), unless the owner enables them.
   step), each code accepted once. There are 10 single-use recovery codes,
   stored hashed. "Trust this browser" lasts 30 days and is revocable.
   Optional **passkeys** (WebAuthn) as a second factor or a passwordless
-  sign-in are in scope for 1.1 (§16); the data model must not preclude them.
+  sign-in are candidates for a later version (§16); the data model must not preclude them.
 - **Rate limits**: sign-in attempts per IP and per IP+account; 2FA attempts
   per account with a temporary lock. Responses don't reveal whether an account
   exists.
@@ -674,8 +674,10 @@ write latency, HTTP latency by route, and database size.
 
 ### 12.4 Upgrades
 
-Semantic versioning. Before 1.0 there are no compatibility promises; from 1.0,
-the database migrates forward automatically and the API is versioned. The
+Semantic versioning. The database migrates forward automatically on every
+upgrade, and the REST API is versioned (`/api/v1`). Until 1.0, other
+interfaces (CLI flags, the data format) may still change between minor
+versions; the changelog says how. The
 changelog follows Keep a Changelog.
 
 ---
@@ -692,7 +694,7 @@ carries the version.
 ### 13.2 Import
 
 `pagemeter import` reads Pagemeter's NDJSON format. A row can be **complete**
-(as produced by 1.0's export) or **raw**. Raw rows carry only what any
+(as produced by 0.2's export) or **raw**. Raw rows carry only what any
 analytics history has, and the importer fills in the rest:
 
 | Field | Raw row | Importer derives |
@@ -720,31 +722,35 @@ analytics history has, and the importer fills in the rest:
 
 ### 13.3 Carrying over the 0.1 production history
 
-The existing production history moves to 1.0, so nothing is lost.
+The existing production history moves to 0.2, so nothing is lost.
 
-- **Converter**: a one-off tool that reads a 0.1 database (or its export) and
-  writes 1.0 raw NDJSON (§13.2). It's written **separately from the 1.0
-  codebase and kept out of its repository**, for example in a private ops
-  repository. Its author may read 0.1's schema. The 1.0 implementer works only
-  from §13.2.
+- **Converter**: a one-off tool that reads the 0.1 database and writes 0.2
+  raw NDJSON plus user lines (§13.2). By the owner's decision it's written by
+  the 0.2 implementer, who reads only the 0.1 *database* (its schema and
+  data), never 0.1's source code. It lives outside the 0.2 repository (in
+  the private ops repository) and nothing from it is copied into 0.2.
 - **Mapping**: 0.1's session identifier, hashed again with a random per-run
   key, becomes `group`. Its referrer, campaign, browser, system, width,
   location and language map to the matching raw fields. Rows that 0.1 itself
-  reconstructed from aggregate data get `approx: true`.
-- **Cutover**, with no gap and no double counting:
-  1. Deploy 1.0 alongside 0.1 and create the same sites with the same time
-     zones.
-  2. At a chosen time *T*, switch every site's tag to the 1.0 snippet. From
-     *T*, 1.0 receives live traffic.
-  3. After the old tag has dropped out of caches (24 h), export 0.1 rows with
-     timestamps **before *T*** only, convert, and import into 1.0.
-  4. Verify: for every site and day before *T*, page views and events in 1.0
-     equal 0.1's counts exactly. Visitors and visits may differ only where the
-     definitions differ (30-minute visits), and the differences are recorded in
-     the migration report.
-  5. Keep a backup of the 0.1 database and binary, then retire 0.1.
+  reconstructed from aggregate data get `approx: true`. Dashboard users become
+  user lines (same email, role and site access; new passwords via one-time
+  links).
+- **Cutover** (in place, by the owner's decision: 0.2 replaces 0.1 at the
+  same address):
+  1. Back up the 0.1 database and binary.
+  2. At a chosen time *T*, stop 0.1, convert all its rows (all are before
+     *T*), install 0.2 at the same address, create the same sites with the
+     same time zones, and import.
+  3. Switch every site's snippet to 0.2's at *T*. Hits sent by the old
+     snippet between *T* and the switch are lost, so the two happen
+     together.
+  4. Verify: for every site and day before *T*, page views and events in 0.2
+     equal 0.1's counts exactly. Visitors and visits may differ only where
+     the definitions differ (30-minute visits), and the differences are
+     recorded in the migration report.
+  5. Keep the backup of the 0.1 database and binary.
 - The converter, the migration report and the verification query live in the
-  ops repository, not in the 1.0 repository.
+  ops repository, not in the 0.2 repository.
 
 ## 14. Quality and process
 
@@ -778,11 +784,11 @@ The existing production history moves to 1.0, so nothing is lost.
 | M4 | Dashboard, settings, live view, public dashboards | Accessibility checks pass; UI usable at 360 px |
 | M5 | MCP server (HTTP + stdio), import/export, metrics, container, docs | MCP tools verified with a real client; docs complete |
 | M6 | Raw import (§13.2), 0.1 history converter (separate, §13.3), production cutover | Per-day page view and event counts match 0.1 exactly; 0.1 retired |
-| 1.0 | Hardening, security review, release pipeline | Tagged release with binaries, image and SBOM |
+| 0.2 | Hardening, security review, release pipeline | Tagged release with binaries, image and SBOM |
 
 ---
 
-## 16. Later (not in 1.0)
+## 16. Later (not in 0.2)
 
 Passkeys; goals and simple funnels; custom event properties; scheduled email
 reports; Slack/webhook alerts on traffic anomalies; annotations on the chart;
@@ -792,9 +798,9 @@ search-console keyword import; multi-instance read replicas.
 
 ## 17. Decisions
 
-- **D1. Production history carries over** to 1.0 through the separate
+- **D1. Production history carries over** to 0.2 through the separate
   converter and the cutover in §13.3.
-- **D2. Repositories.** The 0.x repository is renamed `pagemeter-legacy` and
-  archived, with a notice pointing here. 1.0 lives in a new `pagemeter`
+- **D2. Repositories.** The 0.1 repository is renamed `pagemeter-legacy` and
+  archived, with a notice pointing here. 0.2 lives in a new `pagemeter`
   repository with a fresh history.
-- **D3. Viewer roles (§9.2) and public dashboards (§9.4) are in 1.0.**
+- **D3. Viewer roles (§9.2) and public dashboards (§9.4) are in 0.2.**

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
+The first release of the rewrite (the earlier 0.1 is archived as
+`pagemeter-legacy`).
+
 ### Added
 
 - M1: SQLite storage with versioned, transactional, forward-only migrations
@@ -57,7 +62,7 @@ All notable changes to this project are documented here. The format follows
   search, pagination and CSV), live view, settings (sites, tracking
   snippet, users and invitations, API tokens, account security with TOTP
   QR enrolment), sign-in, setup and invitation pages, light/dark/auto
-  themes. Same look as 0.x, rebuilt from screenshots.
+  themes. Same look as 0.1, rebuilt from screenshots.
 - Public dashboards at `/share/<slug>` (revocable; live feed and referrer
   URLs only if enabled).
 - Accessibility: axe-core (WCAG 2.0–2.2 A/AA) checks of every page at
@@ -81,7 +86,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
-Fixes from the pre-1.0 security review:
+Fixes from the pre-release security review:
 
 - Password hashing runs on two dedicated threads, bounding memory under
   bursts of sign-in attempts (30 parallel attempts used to take 600 MB).
