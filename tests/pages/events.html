@@ -1,0 +1,23 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!doctype html>
+<meta charset="utf-8">
+<title>Events</title>
+<script>
+  window.pagemeter = window.pagemeter || { q: [], track(...a) { this.q.push(a) } }
+  pagemeter.track('early', { path: '/early-path' })
+</script>
+<script defer data-site="test" data-local="on" src="/p.js"></script>
+<button id="cta" data-pm-event="cta"><span id="cta-inner">Go</span></button>
+<form id="news" data-pm-event="newsletter" action="/nowhere"><input name="e"><button id="sub">Sign up</button></form>
+<script>
+  addEventListener('submit', e => e.preventDefault())
+  addEventListener('load', () => setTimeout(() => {
+    pagemeter.track('signup')
+    pagemeter.track('  padded  ', { title: 'Other title' })
+    pagemeter.track('x'.repeat(150))
+    pagemeter.track('')
+    pagemeter.track('   ')
+    document.getElementById('cta-inner').click()
+    document.getElementById('sub').click()
+  }, 200))
+</script>

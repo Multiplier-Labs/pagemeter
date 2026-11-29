@@ -1,0 +1,18 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!doctype html>
+<meta charset="utf-8">
+<title>Opt-out</title>
+<script defer data-site="test" data-local="on" src="/p.js"></script>
+<pre id="log"></pre>
+<script>
+  const log = s => { document.getElementById('log').textContent += s + '\n' }
+  const state = () => localStorage.getItem('pagemeter_optout')
+  addEventListener('load', () => {
+    log('toast=' + document.body.lastElementChild.textContent)
+    log('stored=' + state())
+    setTimeout(() => history.pushState({}, '', '/after-optout'), 300)
+    setTimeout(() => { location.hash = '#pagemeter-optin' }, 600)
+    setTimeout(() => log('restored=' + state()), 900)
+    setTimeout(() => history.pushState({}, '', '/after-optin'), 1200)
+  })
+</script>

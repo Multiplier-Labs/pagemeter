@@ -1,0 +1,11 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!doctype html>
+<meta charset="utf-8">
+<title>Manual</title>
+<script defer data-site="test" data-local="on" data-auto="off" src="/p.js"></script>
+<script>
+  addEventListener('load', () => {
+    pagemeter.pageview({ url: '/virtual/page', title: 'Virtual', referrer: 'https://ref.example/' })
+    setTimeout(() => history.pushState({}, '', '/not-tracked'), 200)
+  })
+</script>
