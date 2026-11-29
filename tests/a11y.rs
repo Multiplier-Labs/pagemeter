@@ -72,8 +72,8 @@ enum Who {
 const PAGES: &[(&str, Who, bool)] = &[
     ("/login", Who::Anonymous, false),
     ("/setup", Who::Fresh, false),
-    ("/", Who::Owner, false),
-    ("/?period=7d&filter=country:is:EE", Who::Owner, false),
+    ("/", Who::Owner, true),
+    ("/?period=7d&filter=country:is:EE", Who::Owner, true),
     ("/live", Who::Owner, false),
     ("/settings/sites", Who::Owner, false),
     ("/settings/sites/{code}", Who::Owner, false),

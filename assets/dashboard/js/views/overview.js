@@ -396,25 +396,26 @@ export async function render(root, ctx) {
     }
     const b = data.breakdown;
     const max = Math.max(1, ...b.items.map((i) => i.visitors));
+    const hintId = uid('hint');
     const list = b.items.length
       ? h('ol', {}, b.items.map((item) => {
         const name = display(active, item);
         const sub = ['page', 'entry_page', 'exit_page'].includes(active) && item.label ? item.label : null;
         const canFilter = item.value !== '';
         const flag = active === 'country' ? fmt.flag(item.value) : '';
-        const label = `${name}${sub ? `, ${sub}` : ''}: ${fmt.exact(item.visitors)} visitors${item.share !== null ? `, ${fmt.percent(item.share)}` : ''}${canFilter ? '. Filter by this' : ''}`;
         return h('li', {}, h('button', {
-          class: 'item', type: 'button', disabled: !canFilter, 'aria-label': label,
+          class: 'item', type: 'button', disabled: !canFilter, 'aria-describedby': canFilter ? hintId : null,
           onclick: () => addFilter(st, active, item.value),
         },
         h('span', { class: 'bar', style: { width: `${Math.max(1, (item.visitors / max) * 100)}%` }, 'aria-hidden': 'true' }),
         h('span', { class: 'name' }, flag ? h('span', { 'aria-hidden': 'true', text: `${flag} ` }) : null, name, sub ? h('span', { class: 'sub', text: sub }) : null),
         panel.spark && item.sparkline ? sparkline(item.sparkline) : null,
-        h('span', { class: 'count', text: fmt.number(item.visitors) }),
+        h('span', { class: 'count' }, fmt.number(item.visitors), h('span', { class: 'sr-only', text: ' visitors' })),
         h('span', { class: 'share', text: item.share !== null ? fmt.percent(item.share) : '' })));
       }))
       : h('p', { class: 'empty', text: 'Nothing in this period.' });
     mount(body,
+      h('span', { class: 'sr-only', id: hintId, text: 'Select to filter the dashboard by this value.' }),
       h('div', { class: 'list-head', 'aria-hidden': 'true' }, h('span', { text: heading }), h('span', { text: 'Visitors' })),
       list,
       b.total > b.items.length ? h('div', { class: 'list-foot' },
