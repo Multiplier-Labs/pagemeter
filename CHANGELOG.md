@@ -65,3 +65,16 @@ All notable changes to this project are documented here. The format follows
   weight budget.
 - Export: CSV and NDJSON (`GET /api/v1/sites/{code}/export`, `pagemeter
   export`), format version 1, spreadsheet formulas neutralised.
+- M5: MCP server over Streamable HTTP (`/mcp`, read-scope token) and stdio
+  (`pagemeter mcp`): seven read-only tools, `traffic_report` and
+  `what_changed` prompts, definitions on first use, visitor-supplied values
+  only inside `untrusted` objects; protocol revisions up to 2026-07-28.
+- Import (`pagemeter import`): exports round-trip exactly; raw history with
+  visit grouping and classification; users carried over with one-time
+  password links; idempotent per file, resumable, per-day report;
+  approximate days drawn dotted in the chart (docs/data-format.md).
+- Container image (distroless, non-root, `/data`), deployment docs and
+  examples (systemd, Caddy, nginx, Docker Compose, Litestream), README,
+  PRIVACY.md, SECURITY.md, docs for tracking, API and CLI.
+- Release workflow: reproducible static musl binaries for x86_64 and
+  aarch64 with checksums, multi-arch image, SBOM.

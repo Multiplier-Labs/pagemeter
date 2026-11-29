@@ -166,17 +166,26 @@ async fn call(c: &Client, name: &str, a: Value) -> CallToolResult {
         .unwrap()
 }
 
+/// The prose summary: the first text block. It never quotes visitor text.
 fn text(r: &CallToolResult) -> String {
     r.content
-        .iter()
-        .filter_map(|c| c.as_text().map(|t| t.text.clone()))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .first()
+        .and_then(|c| c.as_text().map(|t| t.text.clone()))
+        .unwrap_or_default()
 }
 
 fn structured(r: &CallToolResult) -> &Value {
     assert_ne!(r.is_error, Some(true), "tool error: {}", text(r));
-    r.structured_content.as_ref().expect("structured content")
+    let v = r.structured_content.as_ref().expect("structured content");
+    // The second text block repeats the structured result as JSON, for
+    // clients that read only text.
+    let json = r
+        .content
+        .get(1)
+        .and_then(|c| c.as_text())
+        .expect("JSON text block");
+    assert_eq!(&serde_json::from_str::<Value>(&json.text).unwrap(), v);
+    v
 }
 
 /// Every tool on a client that can see `sites`.

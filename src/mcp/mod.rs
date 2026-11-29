@@ -199,10 +199,13 @@ impl ServerHandler for PagemeterMcp {
         {
             obj.insert("definitions".into(), serde_json::Value::Object(defs));
         }
+        let json = value.to_string();
         let mut result = CallToolResult::structured(value);
-        // The text block is a summary of counts only: visitor-supplied
-        // values stay in the structured `untrusted` fields.
-        result.content = vec![ContentBlock::text(output.summary)];
+        // First a prose summary of counts only (visitor-supplied values are
+        // never quoted in it), then the same JSON as the structured result
+        // for clients that read only text (the MCP spec asks for it); in the
+        // JSON, visitor-supplied values sit inside `untrusted` objects.
+        result.content = vec![ContentBlock::text(output.summary), ContentBlock::text(json)];
         Ok(result.into())
     }
 
