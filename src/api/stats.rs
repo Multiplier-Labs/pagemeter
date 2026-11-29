@@ -92,6 +92,11 @@ pub struct RealtimeParams {
 pub struct Params(Vec<(String, String)>);
 
 impl Params {
+    /// From key/value pairs (repeated keys allowed), e.g. for MCP tools.
+    pub fn from_pairs(pairs: Vec<(String, String)>) -> Params {
+        Params(pairs)
+    }
+
     pub fn parse(raw: Option<String>) -> Params {
         Params(
             raw.map(|q| {

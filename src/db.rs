@@ -124,6 +124,25 @@ pub fn open_existing(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// Open an existing, migrated database read-only (`pagemeter mcp`).
+pub fn open_read_only(path: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    rusqlite::vtab::array::load_module(&conn)?;
+    conn.execute_batch("PRAGMA query_only = ON;")?;
+    let version: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version != schema_version() {
+        return Err(Error::TooNew {
+            found: version,
+            supported: schema_version(),
+        });
+    }
+    Ok(conn)
+}
+
 /// An in-memory database with the current schema, for tests.
 pub fn open_in_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;

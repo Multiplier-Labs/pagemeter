@@ -48,6 +48,7 @@ pub const CSRF_HEADER: &str = "x-csrf-token";
 pub struct Pool {
     path: PathBuf,
     conns: Mutex<Vec<Connection>>,
+    read_only: bool,
 }
 
 impl std::fmt::Debug for Pool {
@@ -63,6 +64,15 @@ impl Pool {
         Pool {
             path,
             conns: Mutex::new(Vec::new()),
+            read_only: false,
+        }
+    }
+
+    /// A pool of read-only connections (`pagemeter mcp` over stdio).
+    pub fn read_only(path: PathBuf) -> Pool {
+        Pool {
+            read_only: true,
+            ..Pool::new(path)
         }
     }
 
@@ -80,6 +90,8 @@ impl Pool {
         tokio::task::spawn_blocking(move || {
             let conn = match pool.conns.lock().unwrap_or_else(|e| e.into_inner()).pop() {
                 Some(c) => c,
+                None if pool.read_only => crate::db::open_read_only(&pool.path)
+                    .map_err(|e| ApiError::internal(e.to_string()))?,
                 None => crate::db::open_existing(&pool.path)
                     .map_err(|e| ApiError::internal(e.to_string()))?,
             };
