@@ -1249,8 +1249,7 @@ pub fn ensure_setup_token(conn: &Connection, db: &Path) -> Result<Option<String>
         return Ok(None);
     }
     let path = setup_token_path(db);
-    if private_file_of(&path, db)
-        && let Ok(t) = std::fs::read_to_string(&path)
+    if let Some(t) = read_private_file(&path, db)
         && !t.trim().is_empty()
     {
         return Ok(Some(t.trim().to_string()));
@@ -1274,26 +1273,38 @@ pub fn ensure_setup_token(conn: &Connection, db: &Path) -> Result<Option<String>
     Ok(Some(t))
 }
 
-/// Whether `path` is a regular file (not a symlink) with no group or other
-/// permissions, owned by the database file's owner.
-fn private_file_of(path: &Path, db: &Path) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return false;
-    };
+/// Read `path` if it is a regular file (not a symlink) with no group or
+/// other permissions, owned by the database file's owner. The checks are
+/// made on the opened file, and it must be the same file as the one the
+/// path named before opening, so it can't be swapped in between.
+fn read_private_file(path: &Path, db: &Path) -> Option<String> {
+    use std::io::Read;
+    let before = std::fs::symlink_metadata(path).ok()?;
+    if !before.file_type().is_file() {
+        return None;
+    }
+    let mut f = std::fs::File::open(path).ok()?;
+    let meta = f.metadata().ok()?;
     if !meta.file_type().is_file() {
-        return false;
+        return None;
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if (meta.dev(), meta.ino()) != (before.dev(), before.ino()) {
+            return None;
+        }
         let owner_ok = std::fs::metadata(db).is_ok_and(|d| d.uid() == meta.uid());
         if meta.permissions().mode() & 0o077 != 0 || !owner_ok {
-            return false;
+            return None;
         }
     }
     #[cfg(not(unix))]
     let _ = db;
-    true
+    // A token is one short line; don't read more than that.
+    let mut s = String::new();
+    f.by_ref().take(4096).read_to_string(&mut s).ok()?;
+    Some(s)
 }
 
 /// Claim the instance: check the setup token, create the owner and delete
@@ -1307,11 +1318,7 @@ pub fn claim(
     password_plain: &str,
 ) -> Result<i64> {
     let path = setup_token_path(db);
-    let expected = if private_file_of(&path, db) {
-        std::fs::read_to_string(&path).unwrap_or_default()
-    } else {
-        String::new()
-    };
+    let expected = read_private_file(&path, db).unwrap_or_default();
     let expected = expected.trim();
     if expected.is_empty()
         || user_count(conn)? > 0

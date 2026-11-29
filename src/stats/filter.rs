@@ -105,12 +105,16 @@ impl Dimension {
         matches!(self, Dimension::Page | Dimension::Event)
     }
 
-    /// Whether values come from visitors (and must be treated as untrusted
-    /// text by clients).
+    /// Whether values come from visitors or imported files (and must be
+    /// treated as untrusted text by clients). Browser and system names are
+    /// recognised from user agents in live traffic, but an import can name
+    /// any short phrase.
     pub fn is_untrusted(self) -> bool {
         matches!(
             self,
-            Dimension::Page
+            Dimension::Browser
+                | Dimension::System
+                | Dimension::Page
                 | Dimension::EntryPage
                 | Dimension::ExitPage
                 | Dimension::Referrer

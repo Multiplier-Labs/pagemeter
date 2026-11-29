@@ -209,22 +209,40 @@ fn backup_path(path: &Path, version: u32) -> PathBuf {
 /// Copy the live database to `dest` with SQLite's online backup API. The
 /// destination is created with mode 0600 and must not exist yet.
 pub fn backup(conn: &Connection, dest: &Path) -> Result<()> {
-    // create_new refuses an existing file and a symlink (even a dangling
-    // one, which `exists()` doesn't see), so the copy is always a new
-    // private file.
-    create_new_private_file(dest).map_err(|e| {
+    // SQLite opens its destination by name, so the copy is made in a new
+    // directory only we can enter, then published with a hard link, which
+    // (like create_new) refuses anything already at `dest`, a dangling
+    // symlink included. Nothing at `dest` can redirect the copy.
+    let exists = || {
+        Error::Io(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("{} already exists", dest.display()),
+        ))
+    };
+    if std::fs::symlink_metadata(dest).is_ok() {
+        return Err(exists());
+    }
+    let parent = match dest.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let staging = tempfile::Builder::new()
+        .prefix(".pagemeter-backup-")
+        .tempdir_in(parent)?;
+    let tmp = staging.path().join("backup.db");
+    create_new_private_file(&tmp)?;
+    {
+        let mut out = Connection::open(&tmp)?;
+        let backup = rusqlite::backup::Backup::new(conn, &mut out)?;
+        backup.run_to_completion(1024, Duration::from_millis(5), None)?;
+    }
+    std::fs::hard_link(&tmp, dest).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
-            Error::Io(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                format!("{} already exists", dest.display()),
-            ))
+            exists()
         } else {
             Error::Io(e)
         }
     })?;
-    let mut out = Connection::open(dest)?;
-    let backup = rusqlite::backup::Backup::new(conn, &mut out)?;
-    backup.run_to_completion(1024, Duration::from_millis(5), None)?;
     Ok(())
 }
 

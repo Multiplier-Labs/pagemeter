@@ -26,10 +26,16 @@ impl std::fmt::Debug for Mailer {
 /// server on this machine.
 fn require_tls(url: &str) -> Result<(), String> {
     let u = url::Url::parse(url).map_err(|e| format!("invalid SMTP URL: {e}"))?;
+    // The transport reads the first `tls` parameter and ignores the rest;
+    // more than one would let this check and the transport disagree.
+    let tls: Vec<_> = u.query_pairs().filter(|(k, _)| k == "tls").collect();
+    if tls.len() > 1 {
+        return Err("the SMTP URL has more than one tls parameter".into());
+    }
     if u.scheme() != "smtp" {
         return Ok(());
     }
-    let required = u.query_pairs().any(|(k, v)| k == "tls" && v == "required");
+    let required = tls.first().is_some_and(|(_, v)| v == "required");
     // `smtp` isn't a special scheme to the URL parser, so an IP address
     // comes back as a plain host string.
     let local = u.host_str().is_some_and(|h| {
@@ -106,5 +112,24 @@ impl Mailer {
             .await
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::require_tls;
+
+    #[test]
+    fn remote_smtp_needs_exactly_one_required_tls() {
+        assert!(require_tls("smtps://u:p@mail.example:465").is_ok());
+        assert!(require_tls("smtp://u:p@mail.example:587?tls=required").is_ok());
+        assert!(require_tls("smtp://localhost:25").is_ok());
+        assert!(require_tls("smtp://[::1]:25").is_ok());
+        assert!(require_tls("smtp://u:p@mail.example:587").is_err());
+        assert!(require_tls("smtp://u:p@mail.example:587?tls=opportunistic").is_err());
+        // The transport would use the first, opportunistic, value.
+        assert!(require_tls("smtp://u:p@mail.example:587?tls=opportunistic&tls=required").is_err());
+        assert!(require_tls("smtp://u:p@mail.example:587?tls=required&tls=required").is_err());
+        assert!(require_tls("smtps://u:p@mail.example:465?tls=required&tls=wrapper").is_err());
     }
 }

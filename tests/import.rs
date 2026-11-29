@@ -116,6 +116,21 @@ fn seed(conn: &Connection, site: i64) {
                     country,
                 ));
             }
+            // A stored path longer than the raw-input limit of 2,000
+            // characters (it was percent-encoded on the way in).
+            if v == 7 {
+                let mut h = hit(
+                    site,
+                    base + 120,
+                    v,
+                    Kind::Pageview,
+                    &format!("/long/{}", "%C3%A4".repeat(400)),
+                    src,
+                    country,
+                );
+                h.title = Some("Long".into());
+                hits.push(h);
+            }
             // A second visit two hours later from another source.
             if v.is_multiple_of(3) {
                 hits.push(hit(

@@ -182,8 +182,9 @@ fn name_version(name: Option<String>, version: Option<String>) -> (String, Optio
 const EARLIEST_TS: i64 = 662_688_000;
 
 /// Browser and system names as live traffic has them: short names of
-/// letters, digits and a little punctuation. Anything else becomes "Other"
-/// (these values are shown, and given to MCP clients, as trusted text).
+/// letters, digits and a little punctuation. Anything else becomes "Other".
+/// They can still be any short phrase, so MCP results put them under
+/// `untrusted` (`Dimension::is_untrusted`).
 fn ua_name(s: &str) -> Option<String> {
     (s.chars().count() <= 40
         && s.chars()
@@ -227,7 +228,19 @@ fn to_hit(site: &Site, l: &Line, n: usize) -> Result<PendingHit, Error> {
     };
     // Paths are normalised like live traffic, but the query handling of the
     // site applies only to campaign extraction already done by the source.
-    let path = crate::ingest::truncate(&path, crate::ingest::MAX_URL);
+    // Complete rows hold stored, already encoded values: those keep their
+    // length (the storage limits still apply, and a longer row is refused
+    // rather than cut), while raw input is cut like live traffic.
+    let complete = l.visit.is_some() && l.hit_flags.is_some() && l.visit_flags.is_some();
+    let cut = |s: &str, max: usize| -> String {
+        if complete {
+            s.to_string()
+        } else {
+            crate::ingest::truncate(s, max).to_string()
+        }
+    };
+    let path = cut(&path, crate::ingest::MAX_URL);
+    let path = path.as_str();
     let page = normalize::normalize_page_url(path, &QueryPolicy::default())
         .ok_or_else(|| Error::Line(n, format!("invalid path {path:?}")))?;
     let event = match kind {
@@ -254,9 +267,7 @@ fn to_hit(site: &Site, l: &Line, n: usize) -> Result<PendingHit, Error> {
         campaign = page.campaign.clone();
     }
     let referrer = nonempty(&l.referrer)
-        .and_then(|r| {
-            normalize::normalize_referrer(crate::ingest::truncate(&r, crate::ingest::MAX_REFERRER))
-        })
+        .and_then(|r| normalize::normalize_referrer(&cut(&r, crate::ingest::MAX_REFERRER)))
         .filter(|r| r.android_app || !site.owns_host(&r.host));
     let source = match (
         nonempty(&l.channel).and_then(|c| channel_from(&c)),

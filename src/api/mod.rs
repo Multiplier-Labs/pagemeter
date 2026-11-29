@@ -50,6 +50,9 @@ pub struct Pool {
     path: PathBuf,
     conns: Mutex<Vec<Connection>>,
     read_only: bool,
+    /// Bounds the [`Pool::query`] work running at once. A permit is held
+    /// until the work itself stops, not just until its caller gives up.
+    queries: Arc<tokio::sync::Semaphore>,
 }
 
 impl std::fmt::Debug for Pool {
@@ -62,10 +65,15 @@ impl std::fmt::Debug for Pool {
 
 impl Pool {
     pub fn new(path: PathBuf) -> Pool {
+        let queries = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 16);
         Pool {
             path,
             conns: Mutex::new(Vec::new()),
             read_only: false,
+            queries: Arc::new(tokio::sync::Semaphore::new(queries)),
         }
     }
 
@@ -91,8 +99,10 @@ impl Pool {
     }
 
     /// Like [`Pool::run`] for read-only queries: if `f` takes longer than
-    /// `deadline`, or the request goes away first, its SQL is interrupted
-    /// (503). Not for writes.
+    /// `deadline` (waiting for a free query slot included), or the request
+    /// goes away first, it is cancelled (503): it doesn't start if it hasn't
+    /// yet, and every SQL statement it runs from then on fails. Not for
+    /// writes.
     pub async fn query<T, F>(
         self: &Arc<Self>,
         deadline: std::time::Duration,
@@ -102,45 +112,67 @@ impl Pool {
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T, ApiError> + Send + 'static,
     {
-        let slot = Arc::new(Mutex::new(None));
-        let guard = Interrupter(slot.clone());
-        let work = self.run_inner(Some(slot), f);
-        let result = match tokio::time::timeout(deadline, work).await {
-            Ok(r) => return r,
-            Err(_) => Err(ApiError::timeout()),
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let _guard = Canceller(cancel.clone());
+        let work = async {
+            let permit = self
+                .queries
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            self.run_inner(Some((cancel, permit)), f).await
         };
-        drop(guard);
-        result
+        match tokio::time::timeout(deadline, work).await {
+            Ok(r) => r,
+            Err(_) => Err(ApiError::timeout()),
+        }
     }
 
     async fn run_inner<T, F>(
         self: &Arc<Self>,
-        interrupt: Option<Arc<Mutex<Option<rusqlite::InterruptHandle>>>>,
+        cancel: Option<(
+            Arc<std::sync::atomic::AtomicBool>,
+            tokio::sync::OwnedSemaphorePermit,
+        )>,
         f: F,
     ) -> Result<T, ApiError>
     where
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T, ApiError> + Send + 'static,
     {
+        use std::sync::atomic::Ordering;
         let pool = self.clone();
         tokio::task::spawn_blocking(move || {
-            let conn = match pool.conns.lock().unwrap_or_else(|e| e.into_inner()).pop() {
+            // `cancel` holds the query slot until this closure returns.
+            if let Some((flag, _)) = &cancel
+                && flag.load(Ordering::SeqCst)
+            {
+                return Err(ApiError::timeout());
+            }
+            let mut conn = match pool.conns.lock().unwrap_or_else(|e| e.into_inner()).pop() {
                 Some(c) => c,
                 None if pool.read_only => crate::db::open_read_only(&pool.path)
                     .map_err(|e| ApiError::internal(e.to_string()))?,
                 None => crate::db::open_existing(&pool.path)
                     .map_err(|e| ApiError::internal(e.to_string()))?,
             };
-            if let Some(slot) = &interrupt {
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(conn.get_interrupt_handle());
+            if let Some((flag, _)) = &cancel {
+                // SQLite calls this every few thousand VM steps of every
+                // statement; true aborts it (SQLITE_INTERRUPT). Unlike a
+                // one-off interrupt it also stops statements started later,
+                // between which `f` may decode and aggregate.
+                let flag = flag.clone();
+                conn.progress_handler(PROGRESS_STEPS, Some(move || flag.load(Ordering::Relaxed)))
+                    .map_err(|e| ApiError::internal(e.to_string()))?;
             }
             let result = f(&conn);
-            if let Some(slot) = &interrupt {
-                slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-            }
+            let cleared =
+                cancel.is_none() || conn.progress_handler(0, None::<fn() -> bool>).is_ok();
             // A connection left inside a transaction (after a panic in `f`,
-            // say) isn't returned to the pool.
-            if conn.is_autocommit() {
+            // say), or still carrying a cancel check, isn't returned to the
+            // pool.
+            if cleared && conn.is_autocommit() {
                 let mut conns = pool.conns.lock().unwrap_or_else(|e| e.into_inner());
                 if conns.len() < 8 {
                     conns.push(conn);
@@ -153,16 +185,17 @@ impl Pool {
     }
 }
 
-/// Interrupts the SQL of a [`Pool::query`] still running when dropped: on
-/// its deadline, or when the request's future is dropped (the client went
-/// away). An interrupt after the query finished does nothing.
-struct Interrupter(Arc<Mutex<Option<rusqlite::InterruptHandle>>>);
+/// SQLite VM steps between cancellation checks in [`Pool::query`].
+const PROGRESS_STEPS: std::ffi::c_int = 10_000;
 
-impl Drop for Interrupter {
+/// Cancels a [`Pool::query`] when dropped: on its deadline, or when the
+/// request's future is dropped (the client went away). Cancelling after the
+/// work finished does nothing.
+struct Canceller(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for Canceller {
     fn drop(&mut self) {
-        if let Some(h) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            h.interrupt();
-        }
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -398,7 +431,9 @@ pub struct Limits {
 #[derive(Debug, Default)]
 struct LimitState {
     windows: HashMap<String, (i64, u32, i64)>,
-    last_prune: i64,
+    /// (window end, key) for every window started, soonest first. Entries
+    /// whose window was since restarted are stale and skipped when popped.
+    expiries: std::collections::BinaryHeap<std::cmp::Reverse<(i64, String)>>,
 }
 
 /// Sign-in attempts per IP per 10 minutes, per IP and account, and per
@@ -407,10 +442,10 @@ pub const LOGIN_PER_IP: u32 = 30;
 pub const LOGIN_PER_ACCOUNT: u32 = 10;
 pub const LOGIN_PER_ACCOUNT_ALL_IPS: u32 = 50;
 pub const LOGIN_WINDOW: i64 = 600;
-/// Expired windows are dropped at least this often, and whenever the map
-/// grows past [`LIMITS_MAX_KEYS`].
-const LIMITS_PRUNE_INTERVAL: i64 = 300;
-const LIMITS_MAX_KEYS: usize = 50_000;
+/// At most this many keys are tracked. Once full, a key not already
+/// tracked is refused (fail closed) until windows expire, so a flood of
+/// distinct keys costs neither memory nor time and existing counters stay.
+const LIMITS_MAX_KEYS: usize = 100_000;
 
 /// The rate-limit identity of an address: IPv4 as is, IPv6 by its /64
 /// (one subscriber usually holds a whole /64).
@@ -430,17 +465,19 @@ impl Limits {
         self.increment(key, window, now) <= max
     }
 
-    /// Count an attempt and return the count in the current window.
+    /// Count an attempt and return the count in the current window
+    /// (`u32::MAX` if the key is new and the table is full).
     pub fn increment(&self, key: String, window: i64, now: i64) -> u32 {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if g.windows.len() > LIMITS_MAX_KEYS || now - g.last_prune >= LIMITS_PRUNE_INTERVAL {
-            // Each entry expires by its own window.
-            g.windows.retain(|_, (start, _, len)| now - *start < *len);
-            g.last_prune = now;
+        g.expire(now);
+        let LimitState { windows, expiries } = &mut *g;
+        if !windows.contains_key(&key) && windows.len() >= LIMITS_MAX_KEYS {
+            return u32::MAX;
         }
-        let e = g.windows.entry(key).or_insert((now, 0, window));
-        if now - e.0 >= e.2 {
+        let e = windows.entry(key.clone()).or_insert((now, 0, window));
+        if e.1 == 0 || now - e.0 >= e.2 {
             *e = (now, 0, window);
+            expiries.push(std::cmp::Reverse((now.saturating_add(window), key)));
         }
         e.1 = e.1.saturating_add(1);
         e.1
@@ -460,6 +497,25 @@ impl Limits {
             .unwrap_or_else(|e| e.into_inner())
             .windows
             .remove(key);
+    }
+}
+
+impl LimitState {
+    /// Drop the windows that have ended by `now`: amortised O(log n) per
+    /// window started, never a scan of the whole table.
+    fn expire(&mut self, now: i64) {
+        while let Some(std::cmp::Reverse((end, _))) = self.expiries.peek() {
+            if *end > now {
+                break;
+            }
+            let std::cmp::Reverse((end, key)) = self.expiries.pop().expect("peeked");
+            // Only if this is still the key's current window.
+            if let Some((start, _, len)) = self.windows.get(&key)
+                && start.saturating_add(*len) <= end
+            {
+                self.windows.remove(&key);
+            }
+        }
     }
 }
 
@@ -725,11 +781,12 @@ mod tests {
         assert!(l.hit("login:x".into(), 2, 600, 0));
         assert!(l.hit("login:x".into(), 2, 600, 10));
         assert!(!l.hit("login:x".into(), 2, 600, 20));
-        // Fill the map so a prune runs with a short window: the 10-minute
-        // entry must survive it.
-        for i in 0..50_001 {
+        // Many short windows expire around it: the 10-minute entry stays.
+        for i in 0..1_000 {
             l.hit(format!("share:{i}"), 10, 60, 100);
         }
+        assert!(l.hit("other".into(), 10, 60, 170));
+        assert_eq!(l.inner.lock().unwrap().windows.len(), 2);
         assert!(!l.hit("login:x".into(), 2, 600, 200), "still limited");
         assert!(l.hit("login:x".into(), 2, 600, 700), "new window");
         assert_eq!(l.increment("k".into(), 60, 0), 1);
@@ -768,19 +825,73 @@ mod tests {
         assert_eq!(n, 1);
     }
 
+    #[tokio::test]
+    async fn sql_started_after_the_deadline_is_cancelled_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q.db");
+        crate::db::open(&path).unwrap();
+        let pool = Arc::new(Pool::new(path));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let r = pool
+            .query(std::time::Duration::from_millis(100), move |conn| {
+                conn.query_row("SELECT 1", [], |r| r.get::<_, i64>(0))?;
+                // Rust-side work outlives the deadline; the next statement
+                // must not run to completion.
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                let late = conn.query_row(
+                    "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 10000000)
+                     SELECT count(*) FROM c",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                );
+                tx.send(late.is_err()).unwrap();
+                Ok(())
+            })
+            .await;
+        assert_eq!(r.unwrap_err().status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+    }
+
     #[test]
     fn expired_windows_are_pruned_over_time() {
         let l = Limits::default();
         for i in 0..100 {
             l.hit(format!("login:{i}"), 10, LOGIN_WINDOW, 1_000);
         }
-        // Well below the size threshold, but the windows are over.
-        l.hit(
-            "other".into(),
-            10,
-            LOGIN_WINDOW,
-            1_000 + LOGIN_WINDOW + LIMITS_PRUNE_INTERVAL,
+        l.hit("other".into(), 10, LOGIN_WINDOW, 1_000 + LOGIN_WINDOW);
+        let g = l.inner.lock().unwrap();
+        assert_eq!(g.windows.len(), 1);
+        assert_eq!(g.expiries.len(), 1);
+    }
+
+    #[test]
+    fn a_full_table_refuses_new_keys_but_keeps_counting_old_ones() {
+        let l = Limits::default();
+        assert!(l.hit("login:known".into(), 5, LOGIN_WINDOW, 0));
+        for i in 1..LIMITS_MAX_KEYS {
+            l.hit(format!("flood:{i}"), 5, LOGIN_WINDOW, 0);
+        }
+        assert!(
+            !l.hit("login:new".into(), 5, LOGIN_WINDOW, 1),
+            "fail closed"
         );
+        assert_eq!(l.increment("login:known".into(), LOGIN_WINDOW, 1), 2);
+        // Once the windows end there is room again.
+        assert!(l.hit("login:new".into(), 5, LOGIN_WINDOW, LOGIN_WINDOW));
         assert_eq!(l.inner.lock().unwrap().windows.len(), 1);
+    }
+
+    #[test]
+    fn restarted_windows_are_not_dropped_by_their_old_expiry() {
+        let l = Limits::default();
+        assert_eq!(l.increment("k".into(), 60, 0), 1);
+        l.clear("k");
+        assert_eq!(l.increment("k".into(), 60, 30), 1);
+        assert_eq!(
+            l.increment("k".into(), 60, 70),
+            2,
+            "old expiry at 60 is stale"
+        );
+        assert_eq!(l.count("k", 89), 2);
     }
 }
