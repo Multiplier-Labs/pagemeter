@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Continuous replication of the Pagemeter database with Litestream
+# (https://litestream.io). Run as the same user as Pagemeter:
+#
+#   litestream replicate -config /etc/litestream.yml
+#
+# Restore (with Pagemeter stopped):
+#
+#   litestream restore -config /etc/litestream.yml /var/lib/pagemeter/pagemeter.db
+#
+# Pagemeter uses WAL mode, which Litestream requires; keep the -wal and -shm
+# files next to the database.
+
+dbs:
+  - path: /var/lib/pagemeter/pagemeter.db
+    replicas:
+      - type: s3
+        bucket: example-backups
+        path: pagemeter
+        region: eu-central-1
+        # Credentials from LITESTREAM_ACCESS_KEY_ID / LITESTREAM_SECRET_ACCESS_KEY.
+        retention: 168h

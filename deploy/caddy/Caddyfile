@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Caddy in front of Pagemeter. Caddy gets HTTPS certificates automatically
+# and adds X-Forwarded-For; run Pagemeter with --trust-proxy. Don't add CORS
+# headers here: /p.js and /api/event set their own.
+
+stats.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8080
+}
+
+# With Docker Compose (deploy/compose), proxy to the service name instead:
+#	reverse_proxy pagemeter:8080

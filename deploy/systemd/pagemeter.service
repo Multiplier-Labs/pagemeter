@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Pagemeter as a hardened systemd service. See docs/deployment.md.
+#
+#   sudo useradd --system --home-dir /var/lib/pagemeter --shell /usr/sbin/nologin pagemeter
+#   sudo cp pagemeter.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now pagemeter
+
+[Unit]
+Description=Pagemeter web analytics
+Documentation=https://github.com/Multiplier-Labs/pagemeter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pagemeter
+Group=pagemeter
+ExecStart=/usr/local/bin/pagemeter serve
+Restart=on-failure
+RestartSec=2
+# Graceful shutdown writes queued hits (up to 10 s).
+TimeoutStopSec=20
+
+StateDirectory=pagemeter
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/pagemeter
+Environment=PAGEMETER_DB=/var/lib/pagemeter/pagemeter.db
+Environment=PAGEMETER_LISTEN=127.0.0.1:8080
+# Behind a reverse proxy on this machine (Caddy, nginx):
+Environment=PAGEMETER_TRUST_PROXY=true
+Environment=PAGEMETER_URL=https://stats.example.com
+# Optional: Environment=PAGEMETER_GEOIP=/var/lib/pagemeter/dbip-city-lite.mmdb
+# Optional: Environment=PAGEMETER_METRICS_LISTEN=127.0.0.1:9090
+# Secrets (SMTP) in a root-readable file:
+# EnvironmentFile=-/etc/pagemeter/env
+
+# Hardening
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

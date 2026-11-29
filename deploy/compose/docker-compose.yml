@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Pagemeter behind Caddy with Docker Compose. From the repository root:
+#
+#   docker compose -f deploy/compose/docker-compose.yml up -d --build
+#   docker compose -f deploy/compose/docker-compose.yml logs pagemeter   # setup token
+#   docker compose -f deploy/compose/docker-compose.yml exec pagemeter /pagemeter site list
+#
+# Replace stats.example.com in the Caddyfile and PAGEMETER_URL.
+
+services:
+  pagemeter:
+    build:
+      context: ../..
+    image: pagemeter:latest
+    restart: unless-stopped
+    environment:
+      PAGEMETER_DB: /data/pagemeter.db
+      PAGEMETER_LISTEN: 0.0.0.0:8080
+      PAGEMETER_TRUST_PROXY: "true"
+      PAGEMETER_URL: https://stats.example.com
+      # PAGEMETER_GEOIP: /data/dbip-city-lite.mmdb
+      # PAGEMETER_SMTP_URL: smtps://user:password@smtp.example.com:465
+      # PAGEMETER_SMTP_FROM: "Pagemeter <stats@example.com>"
+    volumes:
+      - pagemeter-data:/data
+    # Not published: only Caddy talks to it. The image has no shell for a
+    # HEALTHCHECK; monitor https://stats.example.com/readyz instead.
+    expose:
+      - "8080"
+    stop_grace_period: 20s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - pagemeter
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  pagemeter-data:
+  caddy-data:
+  caddy-config:
