@@ -87,6 +87,41 @@ impl Pool {
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T, ApiError> + Send + 'static,
     {
+        self.run_inner(None, f).await
+    }
+
+    /// Like [`Pool::run`] for read-only queries: if `f` takes longer than
+    /// `deadline`, or the request goes away first, its SQL is interrupted
+    /// (503). Not for writes.
+    pub async fn query<T, F>(
+        self: &Arc<Self>,
+        deadline: std::time::Duration,
+        f: F,
+    ) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, ApiError> + Send + 'static,
+    {
+        let slot = Arc::new(Mutex::new(None));
+        let guard = Interrupter(slot.clone());
+        let work = self.run_inner(Some(slot), f);
+        let result = match tokio::time::timeout(deadline, work).await {
+            Ok(r) => return r,
+            Err(_) => Err(ApiError::timeout()),
+        };
+        drop(guard);
+        result
+    }
+
+    async fn run_inner<T, F>(
+        self: &Arc<Self>,
+        interrupt: Option<Arc<Mutex<Option<rusqlite::InterruptHandle>>>>,
+        f: F,
+    ) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, ApiError> + Send + 'static,
+    {
         let pool = self.clone();
         tokio::task::spawn_blocking(move || {
             let conn = match pool.conns.lock().unwrap_or_else(|e| e.into_inner()).pop() {
@@ -96,7 +131,13 @@ impl Pool {
                 None => crate::db::open_existing(&pool.path)
                     .map_err(|e| ApiError::internal(e.to_string()))?,
             };
+            if let Some(slot) = &interrupt {
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(conn.get_interrupt_handle());
+            }
             let result = f(&conn);
+            if let Some(slot) = &interrupt {
+                slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+            }
             // A connection left inside a transaction (after a panic in `f`,
             // say) isn't returned to the pool.
             if conn.is_autocommit() {
@@ -111,6 +152,24 @@ impl Pool {
         .map_err(|e| ApiError::internal(e.to_string()))?
     }
 }
+
+/// Interrupts the SQL of a [`Pool::query`] still running when dropped: on
+/// its deadline, or when the request's future is dropped (the client went
+/// away). An interrupt after the query finished does nothing.
+struct Interrupter(Arc<Mutex<Option<rusqlite::InterruptHandle>>>);
+
+impl Drop for Interrupter {
+    fn drop(&mut self) {
+        if let Some(h) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            h.interrupt();
+        }
+    }
+}
+
+/// Deadlines for statistics queries: public dashboards (unauthenticated)
+/// and signed-in users, API tokens and MCP clients.
+pub const PUBLIC_QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+pub const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
 
 // ---------------------------------------------------------------------------
 // State
@@ -201,6 +260,13 @@ impl ApiError {
             "something went wrong",
         )
     }
+    pub fn timeout() -> ApiError {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "timeout",
+            "the query took too long; try a shorter period or fewer filters",
+        )
+    }
     pub fn too_many(retry_after: i64) -> ApiError {
         ApiError {
             retry_after: Some(retry_after),
@@ -261,6 +327,9 @@ impl From<AccountError> for ApiError {
 
 impl From<rusqlite::Error> for ApiError {
     fn from(e: rusqlite::Error) -> Self {
+        if interrupted(&e) {
+            return ApiError::timeout();
+        }
         ApiError::internal(e.to_string())
     }
 }
@@ -285,9 +354,16 @@ impl From<crate::stats::StatsError> for ApiError {
     fn from(e: crate::stats::StatsError) -> Self {
         match e {
             crate::stats::StatsError::Invalid(m) => ApiError::bad_request(m),
+            crate::stats::StatsError::Db(e) if interrupted(&e) => ApiError::timeout(),
             crate::stats::StatsError::Db(e) => ApiError::internal(e.to_string()),
         }
     }
+}
+
+/// Whether a query was stopped by [`Pool::query`]'s deadline.
+pub fn interrupted(e: &rusqlite::Error) -> bool {
+    matches!(e, rusqlite::Error::SqliteFailure(f, _)
+        if f.code == rusqlite::ErrorCode::OperationInterrupted)
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -316,7 +392,13 @@ where
 /// Fixed windows kept in memory: key → (window start, count, window length).
 #[derive(Debug, Default)]
 pub struct Limits {
-    windows: Mutex<HashMap<String, (i64, u32, i64)>>,
+    inner: Mutex<LimitState>,
+}
+
+#[derive(Debug, Default)]
+struct LimitState {
+    windows: HashMap<String, (i64, u32, i64)>,
+    last_prune: i64,
 }
 
 /// Sign-in attempts per IP per 10 minutes, per IP and account, and per
@@ -325,6 +407,10 @@ pub const LOGIN_PER_IP: u32 = 30;
 pub const LOGIN_PER_ACCOUNT: u32 = 10;
 pub const LOGIN_PER_ACCOUNT_ALL_IPS: u32 = 50;
 pub const LOGIN_WINDOW: i64 = 600;
+/// Expired windows are dropped at least this often, and whenever the map
+/// grows past [`LIMITS_MAX_KEYS`].
+const LIMITS_PRUNE_INTERVAL: i64 = 300;
+const LIMITS_MAX_KEYS: usize = 50_000;
 
 /// The rate-limit identity of an address: IPv4 as is, IPv6 by its /64
 /// (one subscriber usually holds a whole /64).
@@ -346,12 +432,13 @@ impl Limits {
 
     /// Count an attempt and return the count in the current window.
     pub fn increment(&self, key: String, window: i64, now: i64) -> u32 {
-        let mut w = self.windows.lock().unwrap_or_else(|e| e.into_inner());
-        if w.len() > 50_000 {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.windows.len() > LIMITS_MAX_KEYS || now - g.last_prune >= LIMITS_PRUNE_INTERVAL {
             // Each entry expires by its own window.
-            w.retain(|_, (start, _, len)| now - *start < *len);
+            g.windows.retain(|_, (start, _, len)| now - *start < *len);
+            g.last_prune = now;
         }
-        let e = w.entry(key).or_insert((now, 0, window));
+        let e = g.windows.entry(key).or_insert((now, 0, window));
         if now - e.0 >= e.2 {
             *e = (now, 0, window);
         }
@@ -360,17 +447,18 @@ impl Limits {
     }
 
     pub fn count(&self, key: &str, now: i64) -> u32 {
-        let w = self.windows.lock().unwrap_or_else(|e| e.into_inner());
-        match w.get(key) {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match g.windows.get(key) {
             Some((start, n, len)) if now - start < *len => *n,
             _ => 0,
         }
     }
 
     pub fn clear(&self, key: &str) {
-        self.windows
+        self.inner
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .windows
             .remove(key);
     }
 }
@@ -648,5 +736,51 @@ mod tests {
         assert_eq!(l.increment("k".into(), 60, 1), 2);
         assert_eq!(l.count("k", 1), 2);
         assert_eq!(l.count("k", 61), 0);
+    }
+
+    #[tokio::test]
+    async fn queries_past_their_deadline_are_interrupted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q.db");
+        crate::db::open(&path).unwrap();
+        let pool = Arc::new(Pool::new(path));
+        let started = std::time::Instant::now();
+        let r = pool
+            .query(std::time::Duration::from_millis(200), |conn| {
+                // Counts for far longer than any test runs.
+                Ok(conn.query_row(
+                    "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c)
+                     SELECT count(*) FROM c",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .await;
+        assert_eq!(r.unwrap_err().status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        // The connection goes back to the pool and works.
+        let n = pool
+            .query(std::time::Duration::from_secs(5), |conn| {
+                Ok(conn.query_row("SELECT 1", [], |r| r.get::<_, i64>(0))?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn expired_windows_are_pruned_over_time() {
+        let l = Limits::default();
+        for i in 0..100 {
+            l.hit(format!("login:{i}"), 10, LOGIN_WINDOW, 1_000);
+        }
+        // Well below the size threshold, but the windows are over.
+        l.hit(
+            "other".into(),
+            10,
+            LOGIN_WINDOW,
+            1_000 + LOGIN_WINDOW + LIMITS_PRUNE_INTERVAL,
+        );
+        assert_eq!(l.inner.lock().unwrap().windows.len(), 1);
     }
 }

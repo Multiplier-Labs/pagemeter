@@ -2517,3 +2517,113 @@ async fn security_headers_everywhere() {
     to_resp(r).await.problem(400);
     srv.stop().await;
 }
+
+/// An admin token limited to some sites manages only tokens limited to
+/// those sites, not its creator's other tokens.
+#[tokio::test]
+async fn site_limited_admin_tokens_manage_only_their_sites_tokens() {
+    let srv = Srv::start().await;
+    let mut owner = srv.owner().await;
+    owner
+        .create_site("alpha", "alpha.example")
+        .await
+        .expect(201);
+    owner.create_site("beta", "beta.example").await.expect(201);
+    let mk = |name: &str, body: Value| {
+        let mut b = body;
+        b["name"] = json!(name);
+        b
+    };
+    let alpha_admin = owner
+        .post(
+            "/api/v1/tokens",
+            mk(
+                "alpha-admin",
+                json!({"scopes": ["admin", "read"], "sites": ["alpha"]}),
+            ),
+        )
+        .await
+        .expect(201);
+    let secret = alpha_admin.body["token"].as_str().unwrap().to_string();
+    let beta = owner
+        .post(
+            "/api/v1/tokens",
+            mk("beta-read", json!({"scopes": ["read"], "sites": ["beta"]})),
+        )
+        .await
+        .expect(201);
+    let all = owner
+        .post(
+            "/api/v1/tokens",
+            mk("all-read", json!({"scopes": ["read"], "all_sites": true})),
+        )
+        .await
+        .expect(201);
+    let alpha_read = owner
+        .post(
+            "/api/v1/tokens",
+            mk(
+                "alpha-read",
+                json!({"scopes": ["read"], "sites": ["alpha"]}),
+            ),
+        )
+        .await
+        .expect(201);
+
+    let list = srv
+        .bearer(&secret, reqwest::Method::GET, "/api/v1/tokens", None)
+        .await
+        .expect(200);
+    let mut names: Vec<&str> = list
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["alpha-admin", "alpha-read"]);
+    for other in [&beta, &all] {
+        let id = other.body["id"].as_i64().unwrap();
+        srv.bearer(
+            &secret,
+            reqwest::Method::DELETE,
+            &format!("/api/v1/tokens/{id}"),
+            None,
+        )
+        .await
+        .problem(404);
+    }
+    let id = alpha_read.body["id"].as_i64().unwrap();
+    srv.bearer(
+        &secret,
+        reqwest::Method::DELETE,
+        &format!("/api/v1/tokens/{id}"),
+        None,
+    )
+    .await
+    .expect(204);
+    // The owner still sees the others.
+    let list = owner.get("/api/v1/tokens").await.expect(200);
+    assert_eq!(list.body.as_array().unwrap().len(), 3);
+}
+
+/// Sign-in attempts with an impossibly long email address are refused
+/// without becoming rate-limit state.
+#[tokio::test]
+async fn oversized_sign_in_attempts_are_refused() {
+    let srv = Srv::start().await;
+    let _owner = srv.owner().await;
+    let mut b = srv.browser("198.51.100.30");
+    let long = format!("{}@example.com", "a".repeat(300_000));
+    let r = b.login(&long, "wrong password!!").await.problem(401);
+    let normal = b
+        .login("nobody@example.com", "wrong password!!")
+        .await
+        .problem(401);
+    assert_eq!(r.body, normal.body, "the same answer as any wrong sign-in");
+    b.login("owner@example.com", &"x".repeat(5_000))
+        .await
+        .problem(401);
+    b.login("owner@example.com", PASSWORD).await.expect(200);
+}

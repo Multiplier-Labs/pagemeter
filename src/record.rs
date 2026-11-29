@@ -34,6 +34,14 @@ use crate::normalize::Campaign;
 /// Visitors kept in memory per UTC day, at most (roughly 75 MB at the cap;
 /// beyond it, new visitors' hits are recorded as visits of their own).
 pub const MAX_VISITORS: usize = 150_000;
+/// When the visitor table is full, it's pruned at most this often (in hit
+/// time), so a full table doesn't cost a scan per hit.
+const EVICT_INTERVAL: i64 = 10;
+/// Under pressure, visitors whose visit so far is a single action, last
+/// seen longer ago than this, are forgotten too (a flood of user agents
+/// makes one such visitor per request). Should they come back, their next
+/// action starts a new visit.
+const SINGLE_ACTION_GRACE: i64 = 120;
 
 /// A gap longer than this ends a visit (§3).
 pub const VISIT_TIMEOUT: i64 = 30 * 60;
@@ -151,6 +159,8 @@ pub struct Recorder {
     visitors: HashMap<[u8; 16], Visitor>,
     dicts: Dicts,
     last_trim: i64,
+    /// Hit time of the last eviction pass over a full visitor table.
+    last_evict: Option<i64>,
     /// Keep page views a visitor repeats within 10 s (imports: history
     /// must match the source exactly).
     keep_reloads: bool,
@@ -265,6 +275,24 @@ impl Recorder {
         }
     }
 
+    /// Bound memory: forget visitors with no visit in progress (should they
+    /// come back today, they count again) and, if that isn't enough, those
+    /// whose visit is a single action seen a while ago.
+    fn evict(&mut self, now: i64, max: usize) {
+        self.visitors.retain(|_, v| {
+            v.visit
+                .as_ref()
+                .is_some_and(|visit| now - visit.last_ts <= VISIT_TIMEOUT)
+        });
+        if self.visitors.len() >= max - max / 10 {
+            self.visitors.retain(|_, v| {
+                v.visit.as_ref().is_some_and(|visit| {
+                    visit.pageviews + visit.events > 1 || now - visit.last_ts <= SINGLE_ACTION_GRACE
+                })
+            });
+        }
+    }
+
     /// Visitors with state in memory (for tests and diagnostics).
     pub fn visitors(&self) -> usize {
         self.visitors.len()
@@ -279,15 +307,14 @@ impl Recorder {
         }
         let max = self.max_visitors.unwrap_or(MAX_VISITORS);
         let new_visitor = !self.visitors.contains_key(&hit.visitor);
-        if new_visitor && self.visitors.len() >= max {
-            // Bound memory (a flood of user agents from one IP makes a new
-            // visitor per request): forget visitors with no visit in
-            // progress. Should they come back today, they count again.
-            self.visitors.retain(|_, v| {
-                v.visit
-                    .as_ref()
-                    .is_some_and(|visit| hit.ts - visit.last_ts <= VISIT_TIMEOUT)
-            });
+        if new_visitor
+            && self.visitors.len() >= max
+            && self
+                .last_evict
+                .is_none_or(|t| (hit.ts - t).abs() >= EVICT_INTERVAL)
+        {
+            self.last_evict = Some(hit.ts);
+            self.evict(hit.ts, max);
         }
         // Still full: record the hit without keeping state (its own visit).
         let mut overflow = Visitor::default();

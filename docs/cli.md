@@ -58,7 +58,9 @@ pagemeter user delete ana@example.com --yes
 
 Roles: `owner`, `admin` (manages the sites given with `--site`), `viewer`.
 Links are valid for 72 hours; `--url` (or `PAGEMETER_URL`) makes them full
-URLs. The last owner can't be deleted.
+URLs. When the server runs under a base path, set `PAGEMETER_BASE_PATH`
+for these commands too, or include the base path in the URL. The last
+owner can't be deleted.
 
 ## token
 

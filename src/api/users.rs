@@ -30,10 +30,25 @@ fn owner(p: &Principal) -> ApiResult<i64> {
     }
 }
 
-/// The path of a one-time link, relative to the instance (prefix it with
-/// the instance's URL).
+/// The path of a one-time link on this server, base path included
+/// (`/stats/invite/<token>`).
 pub fn link_path(base_path: &str, token: &str) -> String {
     format!("{base_path}/invite/{token}")
+}
+
+/// The full URL of a link path from [`link_path`]. `public_url` may be the
+/// site root (`https://example.com`) or already include the base path
+/// (`https://example.com/stats`); the base path appears once either way.
+pub fn link_url(public_url: &str, path: &str) -> String {
+    let public = public_url.trim_end_matches('/');
+    if let Ok(u) = url::Url::parse(public) {
+        let prefix = u.path().trim_end_matches('/');
+        if !prefix.is_empty() && path.starts_with(&format!("{prefix}/")) {
+            let origin = u.origin().ascii_serialization();
+            return format!("{origin}{path}");
+        }
+    }
+    format!("{public}{path}")
 }
 
 /// All users.
@@ -111,11 +126,47 @@ async fn reset_2fa(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_urls_have_the_base_path_once() {
+        let p = link_path("/stats", "t0k");
+        for public in [
+            "https://example.com",
+            "https://example.com/",
+            "https://example.com/stats",
+            "https://example.com/stats/",
+        ] {
+            assert_eq!(
+                link_url(public, &p),
+                "https://example.com/stats/invite/t0k",
+                "{public}"
+            );
+        }
+        assert_eq!(
+            link_url("https://example.com", &link_path("", "t0k")),
+            "https://example.com/invite/t0k"
+        );
+        // A proxy that strips the prefix: the server has no base path.
+        assert_eq!(
+            link_url("https://example.com/stats", &link_path("", "t0k")),
+            "https://example.com/stats/invite/t0k"
+        );
+        assert_eq!(
+            link_url("https://example.com:8443/stats", &p),
+            "https://example.com:8443/stats/invite/t0k"
+        );
+    }
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Link {
     /// The one-time token (shown once).
     pub token: String,
-    /// The link's path on this instance, e.g. `/invite/<token>`.
+    /// The link's path on this instance, base path included, e.g.
+    /// `/invite/<token>` (or `/stats/invite/<token>` under `--base-path`).
     pub path: String,
     pub expires_at: i64,
     /// Whether the link is being emailed (SMTP configured).

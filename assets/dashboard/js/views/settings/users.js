@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Settings › Users and invitations, for owners (SPEC §9.2).
 
-import { api, href } from '../../api.js';
+import { api } from '../../api.js';
 import { confirmDialog, dialog, field, h, toast } from '../../dom.js';
 import { datetime } from '../../format.js';
 import { busy, checkGroup, copyable, errorArea, section, title } from './common.js';
@@ -28,7 +28,8 @@ function roleAndSites(ctx, role, sites) {
 
 /** Show a one-time link in a dialog. */
 function showLink(heading, link, note) {
-  const url = `${location.origin}${href(link.path)}`;
+  // The path already includes the base path.
+  const url = `${location.origin}${link.path}`;
   const done = h('button', { class: 'btn primary', type: 'button', text: 'Done' });
   const dlg = dialog(heading, { footer: [done] });
   done.addEventListener('click', () => dlg.close());

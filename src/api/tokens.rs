@@ -20,6 +20,18 @@ pub fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(revoke_token))
 }
 
+/// Whether the caller may see and revoke token `t` beyond whose it is: an
+/// admin token limited to some sites manages only tokens limited to those
+/// sites (it mustn't revoke, say, the creator's tokens for other sites).
+fn within_caller(p: &Principal, t: &ApiToken) -> bool {
+    match p {
+        Principal::Token { token, .. } if !token.all_sites => {
+            !t.all_sites && t.site_ids.iter().all(|s| token.covers(*s))
+        }
+        _ => true,
+    }
+}
+
 /// Whose tokens the caller manages: a signed-in user's own (owners: all),
 /// or an admin token's creator's.
 fn manager(p: &Principal) -> ApiResult<(Option<i64>, bool)> {
@@ -49,6 +61,7 @@ async fn list_tokens(State(s): State<ApiState>, Auth(p): Auth) -> ApiResult<Json
             } else {
                 all_tokens = accounts::list_tokens(conn, user)?;
             }
+            all_tokens.retain(|t| within_caller(&p, t));
             all_tokens.sort_by_key(|t| std::cmp::Reverse(t.created_at));
             Ok(all_tokens)
         })
@@ -174,7 +187,7 @@ async fn revoke_token(
     s.pool
         .run(move |conn| {
             let t = accounts::get_token(conn, id).map_err(|_| ApiError::not_found("token"))?;
-            if !all && t.user_id != user {
+            if (!all && t.user_id != user) || !within_caller(&p, &t) {
                 return Err(ApiError::not_found("token"));
             }
             Ok(accounts::revoke_token(conn, id)?)

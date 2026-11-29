@@ -63,7 +63,12 @@ Shared parameters:
 - `compare`: `previous` (default), `year` or `none`.
 - `filter=<dimension>:<op>:<value>`, repeatable. Ops: `is`, `is_not`,
   `contains`. `|` separates alternatives (OR); different filters combine
-  with AND. Paths accept `*` globs with `is`.
+  with AND. Paths accept `*` globs with `is`. At most 20 filters and 100
+  values per dimension and op (repeats are combined); values up to 2,000
+  bytes, `contains` values up to 200.
+
+A statistics query that runs longer than 60 seconds (10 on public
+dashboards) is stopped with `503` and problem type `timeout`.
 
 Dimensions: `page`, `entry_page`, `exit_page`, `channel`, `source`,
 `referrer`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`,

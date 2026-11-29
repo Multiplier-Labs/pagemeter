@@ -12,6 +12,12 @@ async function refreshMe(ctx) {
   Object.assign(ctx.me, await api('/me'));
 }
 
+/** Refresh after a change that already succeeded: a failure here only
+ *  leaves the page a little stale. */
+async function refreshMeQuietly(ctx) {
+  try { await refreshMe(ctx); } catch (e) { /* the next load catches up */ }
+}
+
 function profileForm(ctx) {
   const name = h('input', { type: 'text', value: ctx.me.user.name, autocomplete: 'name' });
   const err = errorArea();
@@ -113,8 +119,10 @@ function twoFactor(ctx, rerender) {
           class: 'btn', type: 'button',
           onclick: () => withPassword('New recovery codes', 'Your old recovery codes stop working.', 'Make new codes', async (password) => {
             const r = await api('/me/2fa/recovery-codes', { method: 'POST', body: { password } });
-            await refreshMe(ctx);
+            // Show the codes before anything that could fail: they exist
+            // only in this response, and the old ones no longer work.
             showCodes(r.recovery_codes);
+            await refreshMeQuietly(ctx);
             rerender();
           }),
         }, 'New recovery codes…'),
@@ -153,8 +161,8 @@ function twoFactor(ctx, rerender) {
       e.preventDefault();
       const r = await busy(form, enrolErr, () => api('/me/2fa/enable', { method: 'POST', body: { code: code.value } }));
       if (r) {
-        await refreshMe(ctx);
         showCodes(r.recovery_codes);
+        await refreshMeQuietly(ctx);
         rerender();
       }
     });

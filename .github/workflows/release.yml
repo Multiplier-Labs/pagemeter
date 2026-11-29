@@ -2,6 +2,8 @@
 # Release pipeline (SPEC §14): on a version tag, build reproducible static
 # binaries for linux-musl x86_64 and aarch64 with SHA-256 checksums, a
 # multi-arch container image, and an SBOM, and publish a GitHub release.
+# Third-party actions are pinned to commits and build tools to versions, so a
+# moved tag upstream can't change what goes into a release.
 name: Release
 
 on:
@@ -15,21 +17,36 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - name: The tag matches Cargo.toml and is on main
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          test "$version" = "$crate" || { echo "tag $GITHUB_REF_NAME but Cargo.toml has $crate"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_SHA isn't on main"; exit 1; }
+
   binaries:
+    needs: [check]
     strategy:
       matrix:
         target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.14.1
       - name: Install cargo-zigbuild
-        run: cargo install cargo-zigbuild --locked
+        run: cargo install cargo-zigbuild --version 0.24.1 --locked
       - name: Build (reproducible)
         env:
           # Reproducibility: no local paths in the binary, a fixed timestamp.
@@ -47,24 +64,25 @@ jobs:
           arch="${{ matrix.target }}"; arch="${arch%%-*}"
           name="pagemeter-${version}-linux-${arch}"
           mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/pagemeter" LICENSE-MIT LICENSE-APACHE README.md PRIVACY.md CHANGELOG.md "dist/$name/"
+          cp "target/${{ matrix.target }}/release/pagemeter" LICENSE-MIT LICENSE-APACHE README.md PRIVACY.md CHANGELOG.md deploy/systemd/pagemeter.service "dist/$name/"
           size=$(stat -c %s "dist/$name/pagemeter")
           echo "binary size: $size bytes"; test "$size" -le 26214400
           tar --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: bin-${{ matrix.target }}
           path: dist/*.tar.gz*
 
   sbom:
+    needs: [check]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install cargo-cyclonedx --locked
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: cargo install cargo-cyclonedx --version 0.5.10 --locked
       - run: cargo cyclonedx --format json --override-filename pagemeter-sbom
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sbom
           path: pagemeter-sbom.json
@@ -76,8 +94,8 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: bin-*
           path: artifacts
@@ -91,21 +109,21 @@ jobs:
             tar -xzf artifacts/pagemeter-*-linux-"$src".tar.gz -C "dist/$dst" --strip-components=1 --wildcards '*/pagemeter'
           done
           mkdir -p dist/data
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: deploy/release/Dockerfile
@@ -122,15 +140,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # Only our artifacts: build-push-action also uploads a *.dockerbuild
       # build record, which download-artifact can't extract.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: bin-*
           path: artifacts
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: sbom
           path: artifacts

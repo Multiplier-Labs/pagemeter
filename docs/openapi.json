@@ -3539,7 +3539,7 @@
           },
           "path": {
             "type": "string",
-            "description": "The link's path on this instance, e.g. `/invite/<token>`."
+            "description": "The link's path on this instance, base path included, e.g.\n`/invite/<token>` (or `/stats/invite/<token>` under `--base-path`)."
           },
           "token": {
             "type": "string",

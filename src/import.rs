@@ -178,6 +178,30 @@ fn name_version(name: Option<String>, version: Option<String>) -> (String, Optio
     }
 }
 
+/// The earliest timestamp accepted (1991-01-01, the first web page).
+const EARLIEST_TS: i64 = 662_688_000;
+
+/// Browser and system names as live traffic has them: short names of
+/// letters, digits and a little punctuation. Anything else becomes "Other"
+/// (these values are shown, and given to MCP clients, as trusted text).
+fn ua_name(s: &str) -> Option<String> {
+    (s.chars().count() <= 40
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_' | '+' | '(' | ')')))
+    .then(|| s.to_string())
+}
+
+/// Versions: digits and dots.
+fn ua_version(s: &str) -> Option<String> {
+    (s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit() || b == b'.')).then(|| s.to_string())
+}
+
+/// An ISO 3166-2 subdivision code such as `EE-37`.
+fn region_code(s: &str) -> Option<String> {
+    let s = s.to_ascii_uppercase();
+    (s.len() <= 6 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).then_some(s)
+}
+
 /// Build the hit a line describes (shared by complete and raw rows).
 fn to_hit(site: &Site, l: &Line, n: usize) -> Result<PendingHit, Error> {
     let ts: jiff::Timestamp =
@@ -186,6 +210,11 @@ fn to_hit(site: &Site, l: &Line, n: usize) -> Result<PendingHit, Error> {
             .parse()
             .map_err(|e| Error::Line(n, format!("ts isn't RFC 3339: {e}")))?;
     let ts = ts.as_second();
+    // History can't predate the web or lie in the future; such a row would
+    // also stretch the "all time" period to millennia.
+    if !(EARLIEST_TS..=accounts::now() + DAY).contains(&ts) {
+        return Err(Error::Line(n, "ts must be between 1991 and now".into()));
+    }
     let kind = match l.kind.as_deref() {
         Some("pageview") | None => Kind::Pageview,
         Some("event") => Kind::Event,
@@ -198,7 +227,8 @@ fn to_hit(site: &Site, l: &Line, n: usize) -> Result<PendingHit, Error> {
     };
     // Paths are normalised like live traffic, but the query handling of the
     // site applies only to campaign extraction already done by the source.
-    let page = normalize::normalize_page_url(&path, &QueryPolicy::default())
+    let path = crate::ingest::truncate(&path, crate::ingest::MAX_URL);
+    let page = normalize::normalize_page_url(path, &QueryPolicy::default())
         .ok_or_else(|| Error::Line(n, format!("invalid path {path:?}")))?;
     let event = match kind {
         Kind::Event => Some(
@@ -224,7 +254,9 @@ fn to_hit(site: &Site, l: &Line, n: usize) -> Result<PendingHit, Error> {
         campaign = page.campaign.clone();
     }
     let referrer = nonempty(&l.referrer)
-        .and_then(|r| normalize::normalize_referrer(&r))
+        .and_then(|r| {
+            normalize::normalize_referrer(crate::ingest::truncate(&r, crate::ingest::MAX_REFERRER))
+        })
         .filter(|r| r.android_app || !site.owns_host(&r.host));
     let source = match (
         nonempty(&l.channel).and_then(|c| channel_from(&c)),
@@ -233,9 +265,14 @@ fn to_hit(site: &Site, l: &Line, n: usize) -> Result<PendingHit, Error> {
         (Some(channel), Some(name)) => Source { channel, name },
         _ => Classifier::builtin().classify(referrer.as_ref(), &campaign),
     };
-    let (browser, browser_version) =
-        name_version(nonempty(&l.browser), nonempty(&l.browser_version));
-    let (system, system_version) = name_version(nonempty(&l.system), nonempty(&l.system_version));
+    let (browser, browser_version) = name_version(
+        nonempty(&l.browser).and_then(|b| ua_name(&b)),
+        nonempty(&l.browser_version).and_then(|v| ua_version(&v)),
+    );
+    let (system, system_version) = name_version(
+        nonempty(&l.system).and_then(|s| ua_name(&s)),
+        nonempty(&l.system_version).and_then(|v| ua_version(&v)),
+    );
     let width = l.width.filter(|w| *w > 0);
     let device = nonempty(&l.device)
         .and_then(|d| device_from(&d))
@@ -247,7 +284,8 @@ fn to_hit(site: &Site, l: &Line, n: usize) -> Result<PendingHit, Error> {
         visitor: [0; 16],
         kind,
         path: page.path,
-        title: nonempty(&l.title),
+        title: nonempty(&l.title)
+            .map(|t| crate::ingest::truncate(&t, crate::ingest::MAX_TITLE).to_string()),
         event,
         source,
         referrer: referrer.map(|r| r.url),
@@ -261,7 +299,7 @@ fn to_hit(site: &Site, l: &Line, n: usize) -> Result<PendingHit, Error> {
         device,
         width: width_bucket(width),
         country: nonempty(&l.country).and_then(|c| crate::geo::country_code(&c)),
-        region: nonempty(&l.region).map(|r| r.to_ascii_uppercase()),
+        region: nonempty(&l.region).and_then(|r| region_code(&r)),
         language: nonempty(&l.language).and_then(|l| crate::ingest::language_code(&l)),
     })
 }
@@ -314,6 +352,58 @@ pub struct Options {
     pub allow_owner: bool,
 }
 
+/// Parse every line of `file` as [`import`] would, without writing.
+fn validate(conn: &Connection, site: &Site, file: &Path, opts: &Options) -> Result<(), Error> {
+    let reader = std::io::BufReader::new(std::fs::File::open(file)?);
+    for (i, line) in reader.lines().enumerate() {
+        let n = i + 1;
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let l: Line = serde_json::from_str(&line)
+            .map_err(|e| Error::Line(n, format!("invalid JSON: {e}")))?;
+        if let Some(v) = l.format_version {
+            if v > FORMAT_VERSION {
+                return Err(Error::Format(format!(
+                    "the file is format version {v}; this Pagemeter reads up to {FORMAT_VERSION}"
+                )));
+            }
+        } else if l.kind_of_line.as_deref() == Some("user") {
+            user_line(&l, n, opts)?;
+            for code in l.sites.iter().flatten() {
+                if crate::sites::find(conn, code)?.is_none() {
+                    return Err(Error::Line(n, format!("no site {code:?}")));
+                }
+            }
+        } else {
+            to_hit(site, &l, n)?;
+        }
+    }
+    Ok(())
+}
+
+/// The email and role of a user line.
+fn user_line(l: &Line, n: usize, opts: &Options) -> Result<(String, Role), Error> {
+    let email = nonempty(&l.email).ok_or_else(|| Error::Line(n, "a user needs an email".into()))?;
+    if !accounts::valid_email(&email) {
+        return Err(Error::Line(n, format!("invalid email address {email:?}")));
+    }
+    let role: Role = l
+        .role
+        .as_deref()
+        .unwrap_or("viewer")
+        .parse()
+        .map_err(|e: accounts::AccountError| Error::Line(n, e.to_string()))?;
+    if role == Role::Owner && !opts.allow_owner {
+        return Err(Error::Line(
+            n,
+            format!("{email} would become an owner; pass --allow-owner to allow owner accounts"),
+        ));
+    }
+    Ok((email, role))
+}
+
 pub fn import(
     conn: &Connection,
     site: &Site,
@@ -353,6 +443,10 @@ pub fn import(
             id
         }
         None => {
+            // Check every line before writing anything, so a bad line can't
+            // leave part of the file imported: once the file is corrected
+            // its hash changes, and the import would start over.
+            validate(conn, site, file, opts)?;
             conn.execute(
                 "INSERT INTO imports (site_id, file_hash, file_name, started_at, heartbeat_at) VALUES (?, ?, ?, ?, ?)",
                 params![site.id, hash, name, now, now],
@@ -449,17 +543,7 @@ pub fn import(
             continue;
         }
         if l.kind_of_line.as_deref() == Some("user") {
-            let email =
-                nonempty(&l.email).ok_or_else(|| Error::Line(n, "a user needs an email".into()))?;
-            let role: Role = l.role.as_deref().unwrap_or("viewer").parse()?;
-            if role == Role::Owner && !opts.allow_owner {
-                return Err(Error::Line(
-                    n,
-                    format!(
-                        "{email} would become an owner; pass --allow-owner to allow owner accounts"
-                    ),
-                ));
-            }
+            let (email, role) = user_line(&l, n, opts)?;
             if accounts::find_user(conn, &email)?.is_some() {
                 report.users_existing.push(email);
             } else {

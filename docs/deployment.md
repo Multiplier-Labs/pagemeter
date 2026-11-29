@@ -234,7 +234,13 @@ PAGEMETER_SMTP_FROM="Pagemeter <stats@example.com>"
 ```
 
 Links in emails are built from `PAGEMETER_URL`, never from request
-headers.
+headers. Under `--base-path`, `PAGEMETER_URL` may be given with or without
+the base path; links include it once either way.
+
+Mail is always encrypted: `smtps://`, or `smtp://` with `?tls=required`.
+Plain `smtp://` (or `tls=opportunistic`, which an attacker on the network
+can downgrade) is refused at start, except to a server on the same machine
+(`localhost`, `127.0.0.1`, `::1`).
 
 ## Backups and Litestream
 

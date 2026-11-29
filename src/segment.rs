@@ -184,6 +184,11 @@ impl std::fmt::Display for DecodeError {
 impl std::error::Error for DecodeError {}
 
 fn decode_varints(data: &[u8], n: usize, out: &mut Vec<u64>) -> Result<(), DecodeError> {
+    // Every value takes at least one byte: a larger count is corrupt (and
+    // mustn't size an allocation).
+    if n > data.len() {
+        return Err(DecodeError);
+    }
     out.clear();
     out.reserve(n);
     let mut i = 0;
@@ -569,16 +574,31 @@ pub fn compact(conn: &Connection, today: i64) -> Result<usize, Error> {
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut n = 0;
+    let mut first_error = None;
     for (site_id, day) in pending.into_iter().filter(|(s, _)| !busy.contains(s)) {
-        compact_day(conn, site_id, day)?;
-        n += 1;
+        // One day failing (a lock timeout, say) mustn't hold up the others;
+        // it's retried on the next pass.
+        match compact_day(conn, site_id, day) {
+            Ok(()) => n += 1,
+            Err(e) => {
+                tracing::warn!(site_id, day, error = %e, "compacting a day failed; will retry");
+                first_error.get_or_insert(e);
+            }
+        }
     }
-    Ok(n)
+    match first_error {
+        Some(e) if n == 0 => Err(e),
+        _ => Ok(n),
+    }
 }
 
 /// Merge a day's raw rows into its segment and delete them, atomically.
 pub fn compact_day(conn: &Connection, site_id: i64, day: i64) -> Result<(), Error> {
-    let tx = conn.unchecked_transaction()?;
+    // IMMEDIATE: take the write lock before reading. A deferred transaction
+    // that reads and then writes fails at once (busy handler or not) when
+    // the ingestion writer commits in between, which on a busy day it
+    // always does.
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let mut data = load_segment(&tx, site_id, day)?.unwrap_or(Day {
         day,
         ..Default::default()
@@ -861,5 +881,39 @@ mod tests {
         // An hour later their visits are over: new visitors evict them.
         rec.record(&conn, &[hit(site, t + 3600, 9, "/")]).unwrap();
         assert_eq!(rec.visitors(), 1);
+    }
+
+    #[test]
+    fn full_visitor_table_forgets_old_single_action_visitors() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let site = crate::sites::create(
+            &conn,
+            "flood",
+            &crate::sites::SiteChanges {
+                add_domains: vec!["flood.example".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let t = 20_454 * DAY;
+        let mut rec = crate::record::Recorder::with_max_visitors(10);
+        // Visitor 1 views two pages; visitors 2–10 one page each (a flood).
+        rec.record(&conn, &[hit(site, t, 1, "/"), hit(site, t + 30, 1, "/b")])
+            .unwrap();
+        let flood: Vec<_> = (2..=10u8).map(|v| hit(site, t + 40, v, "/")).collect();
+        rec.record(&conn, &flood).unwrap();
+        assert_eq!(rec.visitors(), 10);
+        // Five minutes later the table is full and every visit is still in
+        // progress: the single-action visitors make room for a new one, the
+        // two-page visitor keeps their visit.
+        rec.record(&conn, &[hit(site, t + 300, 11, "/")]).unwrap();
+        assert_eq!(rec.visitors(), 2);
+        rec.record(&conn, &[hit(site, t + 310, 1, "/c")]).unwrap();
+        let visits: i64 = conn
+            .query_row("SELECT count(*) FROM visits WHERE pageviews = 3", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(visits, 1, "visitor 1's visit continued");
     }
 }
