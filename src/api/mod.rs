@@ -10,6 +10,7 @@
 
 pub mod account;
 pub mod count;
+pub mod export;
 pub mod instance;
 pub mod share;
 pub mod sites;
@@ -541,6 +542,7 @@ pub fn routes(state: ApiState) -> (axum::Router, utoipa::openapi::OpenApi) {
         .merge(tokens::routes())
         .merge(count::routes())
         .merge(instance::routes())
+        .merge(export::routes())
         .merge(share::routes());
     let (router, mut doc) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .nest("/api/v1", api)
@@ -571,6 +573,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         .merge(tokens::routes())
         .merge(count::routes())
         .merge(instance::routes())
+        .merge(export::routes())
         .merge(share::routes());
     let (_, doc) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .nest("/api/v1", api)

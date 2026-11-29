@@ -81,7 +81,9 @@ pub fn router(state: AppState, api: Router) -> Router {
     let mounted = if base.is_empty() {
         all
     } else {
-        Router::new().nest(&base, all).merge(crate::dashboard::base_alias(&base))
+        Router::new()
+            .nest(&base, all)
+            .merge(crate::dashboard::base_alias(&base))
     };
     mounted
         .layer(middleware::from_fn(security_headers))

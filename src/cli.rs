@@ -60,6 +60,22 @@ pub enum Command {
     /// Manage API tokens.
     #[command(subcommand)]
     Token(TokenCommand),
+    /// Export a site's page views and events (CSV or NDJSON).
+    Export {
+        #[arg(long)]
+        site: String,
+        /// First day (YYYY-MM-DD, site time zone).
+        #[arg(long)]
+        start: Option<String>,
+        /// Last day, inclusive.
+        #[arg(long)]
+        end: Option<String>,
+        #[arg(long, default_value = "ndjson")]
+        format: String,
+        /// Output file (default: standard output).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
     /// Copy the database to FILE with SQLite's online backup API.
     Backup {
         /// Destination; must not exist.
@@ -376,6 +392,40 @@ fn run(cli: Cli) -> Result<(), crate::server::BoxError> {
             Ok(())
         }
         Command::Bench(args) => crate::bench::run(args),
+        Command::Export {
+            site,
+            start,
+            end,
+            format,
+            output,
+        } => {
+            let conn = crate::db::open(&cli.db)?;
+            let site =
+                crate::sites::find(&conn, &site)?.ok_or_else(|| format!("no site {site:?}"))?;
+            let tz = jiff::tz::TimeZone::get(&site.timezone)?;
+            let bound =
+                |d: Option<String>, next: bool| -> Result<Option<i64>, crate::server::BoxError> {
+                    let Some(d) = d else { return Ok(None) };
+                    let d: jiff::civil::Date = d.parse()?;
+                    let d = if next { d.tomorrow()? } else { d };
+                    Ok(Some(crate::stats::period::local_midnight(d, &tz)?))
+                };
+            let (start, end) = (bound(start, false)?, bound(end, true)?);
+            let format: crate::export::Format = format.parse()?;
+            let n = match output {
+                Some(path) => {
+                    let mut f = std::io::BufWriter::new(std::fs::File::create(&path)?);
+                    crate::export::export(&conn, &site, start, end, format, &mut f)?
+                }
+                None => {
+                    let stdout = std::io::stdout();
+                    let mut lock = std::io::BufWriter::new(stdout.lock());
+                    crate::export::export(&conn, &site, start, end, format, &mut lock)?
+                }
+            };
+            eprintln!("exported {n} rows");
+            Ok(())
+        }
         Command::Site(cmd) => site_command(&cli.db, cmd),
         Command::User(cmd) => user_command(&cli.db, cmd),
         Command::Token(cmd) => token_command(&cli.db, cmd),

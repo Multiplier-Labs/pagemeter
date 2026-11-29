@@ -312,8 +312,9 @@ fn scan(
 
 /// A read transaction, so segments and raw rows are seen consistently
 /// while compaction runs.
-fn snapshot(conn: &Connection) -> Result<rusqlite::Transaction<'_>> {
-    Ok(conn.unchecked_transaction()?)
+fn snapshot(conn: &Connection) -> Result<crate::db::Atomic<'_>> {
+    // A savepoint, so a caller's own transaction can enclose it.
+    Ok(crate::db::begin(conn)?)
 }
 
 fn add_visit(a: &mut Agg, d: &Day, v: usize, vflag: u8) {
