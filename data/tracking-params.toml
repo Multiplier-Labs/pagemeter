@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Query parameters stripped from page URLs before they are stored (SPEC §5.1).
+#
+# All `utm_*` parameters are always removed (after being parsed as the
+# campaign); they aren't listed here. Names are matched case-insensitively
+# against the percent-decoded parameter key.
+#
+# `exact` entries match the whole key; `prefix` entries match any key that
+# starts with them.
+#
+# Compiled independently for Pagemeter from the vendors' own public
+# documentation of the parameters they append to links (§0.1). Each group
+# names its source.
+
+# Google Ads auto-tagging click identifiers and the cross-domain linker.
+# Source: Google Ads Help, "About auto-tagging" (gclid, gbraid, wbraid) and
+# Campaign Manager 360 / Display & Video 360 help (dclid); Google Analytics
+# help, "Set up cross-domain measurement" (_gl); Google Ads help on ValueTrack
+# parameters (gad_source, gad_campaignid); Google Search Ads 360 help (gclsrc);
+# Google Merchant Center help, "About auto-tagging" (srsltid).
+[[group]]
+vendor = "Google"
+exact = ["gclid", "gclsrc", "gbraid", "wbraid", "dclid", "_gl", "gad_source", "gad_campaignid", "srsltid"]
+
+# Microsoft Advertising (Bing Ads).
+# Source: Microsoft Advertising help, "What is Microsoft Click ID (MSCLKID)?".
+[[group]]
+vendor = "Microsoft Advertising"
+exact = ["msclkid"]
+
+# Meta (Facebook, Instagram).
+# Source: Meta for Developers, Conversions API docs on the fbclid parameter
+# ("fbc" parameter); Instagram share links append igshid / igsh.
+[[group]]
+vendor = "Meta"
+exact = ["fbclid", "igshid", "igsh"]
+
+# TikTok.
+# Source: TikTok for Business help, "About TikTok Click ID (ttclid)".
+[[group]]
+vendor = "TikTok"
+exact = ["ttclid"]
+
+# X (Twitter) Ads.
+# Source: X Business help, "Conversion tracking: Click ID (twclid)".
+[[group]]
+vendor = "X"
+exact = ["twclid"]
+
+# LinkedIn Ads.
+# Source: LinkedIn Marketing Solutions help, "Enhanced conversion tracking"
+# (li_fat_id).
+[[group]]
+vendor = "LinkedIn"
+exact = ["li_fat_id"]
+
+# Yandex Direct.
+# Source: Yandex Direct help, "yclid" auto-tagging; Yandex Metrica help (ysclid).
+[[group]]
+vendor = "Yandex"
+exact = ["yclid", "ysclid"]
+
+# Snapchat Ads.
+# Source: Snap Business help, "Snap Click ID" (ScCid).
+[[group]]
+vendor = "Snapchat"
+exact = ["sccid"]
+
+# Pinterest Ads.
+# Source: Pinterest Business help, "Enhanced match / epik click identifier".
+[[group]]
+vendor = "Pinterest"
+exact = ["epik"]
+
+# Reddit Ads.
+# Source: Reddit Ads help, "Reddit click ID" (rdt_cid).
+[[group]]
+vendor = "Reddit"
+exact = ["rdt_cid"]
+
+# Adobe Advertising / Adobe Analytics.
+# Source: Adobe Experience League, "s_kwcid" and "ef_id" tracking parameters.
+[[group]]
+vendor = "Adobe"
+exact = ["s_kwcid", "ef_id", "s_cid"]
+
+# Mailchimp.
+# Source: Mailchimp help, "About campaign tracking" (mc_cid campaign ID,
+# mc_eid subscriber ID).
+[[group]]
+vendor = "Mailchimp"
+exact = ["mc_cid", "mc_eid"]
+
+# HubSpot.
+# Source: HubSpot Knowledge Base, "Tracking URLs and HubSpot email tracking
+# parameters" (_hsenc, _hsmi, __hstc, __hssc, __hsfp, hsCtaTracking).
+[[group]]
+vendor = "HubSpot"
+exact = ["_hsenc", "_hsmi", "__hstc", "__hssc", "__hsfp", "hsctatracking"]
+
+# Marketo (Adobe Marketo Engage).
+# Source: Marketo Engage docs, "mkt_tok" email link token.
+[[group]]
+vendor = "Marketo"
+exact = ["mkt_tok"]
+
+# Klaviyo.
+# Source: Klaviyo help, "Klaviyo tracking parameter" (_kx).
+[[group]]
+vendor = "Klaviyo"
+exact = ["_kx"]
+
+# Oracle Eloqua.
+# Source: Oracle Eloqua docs, "elqTrackId" and related email tracking parameters.
+[[group]]
+vendor = "Oracle Eloqua"
+exact = ["elqtrackid", "elqtrack"]
+prefix = ["elq_"]
+
+# Salesforce Marketing Cloud and Pardot (Account Engagement).
+# Source: Salesforce Help, Marketing Cloud "Web Analytics Connector" (sfmc_*).
+[[group]]
+vendor = "Salesforce"
+prefix = ["sfmc_"]
+
+# Matomo and Piwik campaign parameters (campaign names and keywords, already
+# captured by utm_* in Pagemeter's model).
+# Source: Matomo user guide, "Tracking campaigns" (mtm_*, pk_*, matomo_*).
+[[group]]
+vendor = "Matomo"
+prefix = ["mtm_", "pk_", "matomo_", "piwik_"]
+
+# Vero, Sendinblue/Brevo, Drip, ActiveCampaign and Omeda email tokens.
+# Source: each ESP's help article on link tracking parameters.
+[[group]]
+vendor = "Email service providers"
+exact = ["vero_id", "vero_conv", "_bta_tid", "_bta_c", "__s", "oly_anon_id", "oly_enc_id", "wickedid"]
+
+# Generic affiliate / referral click identifiers documented by large networks.
+# Source: Impact.com help (irclickid), Awin help (awc), CJ Affiliate help
+# (cjevent), Rakuten Advertising help (ranMID, ranEAID, ranSiteID).
+[[group]]
+vendor = "Affiliate networks"
+exact = ["irclickid", "awc", "cjevent", "ranmid", "raneaid", "ransiteid"]

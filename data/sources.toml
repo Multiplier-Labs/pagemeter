@@ -1,0 +1,629 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Referrer host → source name and channel (SPEC §5.3).
+#
+# Each `[[source]]` has:
+#   name     display name shown as the source
+#   channel  one of: search, ai, social, email
+#   hosts    host patterns. `example.com` matches the host and any subdomain
+#            of it. `google.*` matches `google.<tld>` and
+#            `google.<sld>.<cctld>` (google.com, google.de, google.co.uk,
+#            google.com.au) and their subdomains. The most specific (longest)
+#            matching suffix wins, so `mail.google.com` beats `google.*`.
+#   apps     optional Android package names, for `android-app://<package>`
+#            referrers sent by apps.
+#
+# Compiled independently for Pagemeter (§0.1). Hosts are the services' own
+# published domains (as linked from their home pages, help centres and
+# Wikipedia infoboxes); Android package names are taken from the services'
+# Google Play Store listing URLs (play.google.com/store/apps/details?id=…).
+# A group comment notes anything more specific.
+
+# ---------------------------------------------------------------------------
+# Search engines
+# ---------------------------------------------------------------------------
+
+# Google Search, including every country domain (google.de, google.co.uk, …)
+# per Google's "supported domains" list (www.google.com/supported_domains).
+[[source]]
+name = "Google"
+channel = "search"
+hosts = ["google.*"]
+apps = ["com.google.android.googlequicksearchbox", "com.google.android.apps.searchlite"]
+
+# Microsoft Bing. Source: bing.com; cn.bing.com is Bing China.
+[[source]]
+name = "Bing"
+channel = "search"
+hosts = ["bing.com"]
+apps = ["com.microsoft.bing"]
+
+[[source]]
+name = "DuckDuckGo"
+channel = "search"
+hosts = ["duckduckgo.com", "duck.com"]
+apps = ["com.duckduckgo.mobile.android"]
+
+# Yahoo Search. search.yahoo.com plus country sites (de.search.yahoo.com, …).
+[[source]]
+name = "Yahoo"
+channel = "search"
+hosts = ["yahoo.*"]
+
+# Yahoo! JAPAN is operated separately (LY Corporation). Source: yahoo.co.jp.
+[[source]]
+name = "Yahoo Japan"
+channel = "search"
+hosts = ["yahoo.co.jp"]
+
+# Yandex, including country domains (yandex.ru, yandex.com, yandex.com.tr)
+# and the short domain ya.ru.
+[[source]]
+name = "Yandex"
+channel = "search"
+hosts = ["yandex.*", "ya.ru"]
+apps = ["ru.yandex.searchplugin"]
+
+[[source]]
+name = "Baidu"
+channel = "search"
+hosts = ["baidu.com"]
+apps = ["com.baidu.searchbox"]
+
+[[source]]
+name = "Ecosia"
+channel = "search"
+hosts = ["ecosia.org"]
+apps = ["com.ecosia.android"]
+
+# Brave Search lives on a subdomain; brave.com itself is the browser's site.
+[[source]]
+name = "Brave Search"
+channel = "search"
+hosts = ["search.brave.com"]
+
+[[source]]
+name = "Startpage"
+channel = "search"
+hosts = ["startpage.com", "startpage.nl"]
+
+[[source]]
+name = "Qwant"
+channel = "search"
+hosts = ["qwant.com"]
+
+# Naver (South Korea). Search is served from search.naver.com.
+[[source]]
+name = "Naver"
+channel = "search"
+hosts = ["naver.com"]
+apps = ["com.nhn.android.search"]
+
+# Seznam (Czech Republic). Search: search.seznam.cz, seznam.cz.
+[[source]]
+name = "Seznam"
+channel = "search"
+hosts = ["seznam.cz"]
+
+[[source]]
+name = "Kagi"
+channel = "search"
+hosts = ["kagi.com"]
+
+[[source]]
+name = "Daum"
+channel = "search"
+hosts = ["daum.net"]
+
+[[source]]
+name = "Sogou"
+channel = "search"
+hosts = ["sogou.com"]
+
+# 360 Search (Qihoo).
+[[source]]
+name = "360 Search"
+channel = "search"
+hosts = ["so.com"]
+
+[[source]]
+name = "Ask"
+channel = "search"
+hosts = ["ask.com"]
+
+[[source]]
+name = "AOL"
+channel = "search"
+hosts = ["search.aol.com"]
+
+[[source]]
+name = "Mojeek"
+channel = "search"
+hosts = ["mojeek.com"]
+
+[[source]]
+name = "Swisscows"
+channel = "search"
+hosts = ["swisscows.com"]
+
+[[source]]
+name = "MetaGer"
+channel = "search"
+hosts = ["metager.org", "metager.de"]
+
+[[source]]
+name = "Petal Search"
+channel = "search"
+hosts = ["petalsearch.com"]
+
+[[source]]
+name = "Yep"
+channel = "search"
+hosts = ["yep.com"]
+
+[[source]]
+name = "Presearch"
+channel = "search"
+hosts = ["presearch.com"]
+
+[[source]]
+name = "Dogpile"
+channel = "search"
+hosts = ["dogpile.com"]
+
+# ---------------------------------------------------------------------------
+# AI assistants
+# ---------------------------------------------------------------------------
+
+# OpenAI ChatGPT. Source: chatgpt.com (current) and chat.openai.com (former).
+[[source]]
+name = "ChatGPT"
+channel = "ai"
+hosts = ["chatgpt.com", "chat.openai.com"]
+apps = ["com.openai.chatgpt"]
+
+# Anthropic Claude. Source: claude.ai.
+[[source]]
+name = "Claude"
+channel = "ai"
+hosts = ["claude.ai"]
+apps = ["com.anthropic.claude"]
+
+[[source]]
+name = "Perplexity"
+channel = "ai"
+hosts = ["perplexity.ai"]
+apps = ["ai.perplexity.app.android"]
+
+# Google Gemini (formerly Bard).
+[[source]]
+name = "Gemini"
+channel = "ai"
+hosts = ["gemini.google.com", "bard.google.com"]
+apps = ["com.google.android.apps.bard"]
+
+# Microsoft Copilot (consumer and Microsoft 365).
+[[source]]
+name = "Copilot"
+channel = "ai"
+hosts = ["copilot.microsoft.com", "copilot.cloud.microsoft", "m365.cloud.microsoft"]
+apps = ["com.microsoft.copilot"]
+
+# Mistral AI's assistant.
+[[source]]
+name = "Le Chat"
+channel = "ai"
+hosts = ["chat.mistral.ai"]
+
+[[source]]
+name = "DeepSeek"
+channel = "ai"
+hosts = ["chat.deepseek.com"]
+
+# xAI Grok.
+[[source]]
+name = "Grok"
+channel = "ai"
+hosts = ["grok.com"]
+
+[[source]]
+name = "Meta AI"
+channel = "ai"
+hosts = ["meta.ai"]
+
+[[source]]
+name = "Phind"
+channel = "ai"
+hosts = ["phind.com"]
+
+[[source]]
+name = "You.com"
+channel = "ai"
+hosts = ["you.com"]
+
+# Quora's Poe.
+[[source]]
+name = "Poe"
+channel = "ai"
+hosts = ["poe.com"]
+
+# DuckDuckGo's AI chat. Source: duck.ai.
+[[source]]
+name = "Duck.ai"
+channel = "ai"
+hosts = ["duck.ai"]
+
+# Moonshot AI Kimi.
+[[source]]
+name = "Kimi"
+channel = "ai"
+hosts = ["kimi.com", "kimi.moonshot.cn"]
+
+# Alibaba Qwen.
+[[source]]
+name = "Qwen"
+channel = "ai"
+hosts = ["chat.qwen.ai"]
+
+# Inflection Pi.
+[[source]]
+name = "Pi"
+channel = "ai"
+hosts = ["pi.ai"]
+
+# ---------------------------------------------------------------------------
+# Social networks and communities
+# ---------------------------------------------------------------------------
+
+# X, formerly Twitter. t.co is X's link shortener (X Help Center, "About
+# t.co").
+[[source]]
+name = "X"
+channel = "social"
+hosts = ["x.com", "twitter.com", "t.co"]
+apps = ["com.twitter.android"]
+
+# Facebook. l.facebook.com / lm.facebook.com are its outbound link shims
+# (covered as subdomains); fb.me and fb.com are its short domains.
+[[source]]
+name = "Facebook"
+channel = "social"
+hosts = ["facebook.com", "fb.com", "fb.me"]
+apps = ["com.facebook.katana", "com.facebook.lite"]
+
+[[source]]
+name = "Messenger"
+channel = "social"
+hosts = ["messenger.com"]
+apps = ["com.facebook.orca"]
+
+[[source]]
+name = "Instagram"
+channel = "social"
+hosts = ["instagram.com"]
+apps = ["com.instagram.android"]
+
+[[source]]
+name = "Threads"
+channel = "social"
+hosts = ["threads.net", "threads.com"]
+apps = ["com.instagram.barcelona"]
+
+# LinkedIn; lnkd.in is its link shortener.
+[[source]]
+name = "LinkedIn"
+channel = "social"
+hosts = ["linkedin.com", "lnkd.in"]
+apps = ["com.linkedin.android"]
+
+# Reddit; redd.it is its short domain, out.reddit.com its link shim.
+[[source]]
+name = "Reddit"
+channel = "social"
+hosts = ["reddit.com", "redd.it"]
+apps = ["com.reddit.frontpage"]
+
+# Hacker News (Y Combinator).
+[[source]]
+name = "Hacker News"
+channel = "social"
+hosts = ["news.ycombinator.com"]
+
+# YouTube; youtu.be is its short domain.
+[[source]]
+name = "YouTube"
+channel = "social"
+hosts = ["youtube.com", "youtu.be"]
+apps = ["com.google.android.youtube"]
+
+[[source]]
+name = "TikTok"
+channel = "social"
+hosts = ["tiktok.com"]
+apps = ["com.zhiliaoapp.musically"]
+
+# Pinterest, including country domains (pinterest.de, pinterest.co.uk) and
+# the pin.it short domain.
+[[source]]
+name = "Pinterest"
+channel = "social"
+hosts = ["pinterest.*", "pin.it"]
+apps = ["com.pinterest"]
+
+# Mastodon: the flagship instances run by Mastodon gGmbH (mastodon.social,
+# mastodon.online) and some of the largest public instances listed on
+# joinmastodon.org/servers. Other instances show as websites.
+[[source]]
+name = "Mastodon"
+channel = "social"
+hosts = [
+  "mastodon.social",
+  "mastodon.online",
+  "mstdn.social",
+  "mastodon.world",
+  "fosstodon.org",
+  "hachyderm.io",
+  "infosec.exchange",
+  "techhub.social",
+  "mas.to",
+]
+apps = ["org.joinmastodon.android"]
+
+[[source]]
+name = "Bluesky"
+channel = "social"
+hosts = ["bsky.app", "bsky.social"]
+apps = ["xyz.blueskyweb.app"]
+
+[[source]]
+name = "Lobsters"
+channel = "social"
+hosts = ["lobste.rs"]
+
+[[source]]
+name = "Product Hunt"
+channel = "social"
+hosts = ["producthunt.com"]
+
+[[source]]
+name = "Discord"
+channel = "social"
+hosts = ["discord.com", "discordapp.com", "discord.gg"]
+apps = ["com.discord"]
+
+# Telegram; t.me is its link domain.
+[[source]]
+name = "Telegram"
+channel = "social"
+hosts = ["telegram.org", "t.me"]
+apps = ["org.telegram.messenger"]
+
+# WhatsApp; wa.me is its click-to-chat domain.
+[[source]]
+name = "WhatsApp"
+channel = "social"
+hosts = ["whatsapp.com", "wa.me"]
+apps = ["com.whatsapp"]
+
+[[source]]
+name = "Slack"
+channel = "social"
+hosts = ["slack.com"]
+apps = ["com.slack"]
+
+[[source]]
+name = "Stack Overflow"
+channel = "social"
+hosts = ["stackoverflow.com"]
+
+# Stack Exchange network sites with their own domains.
+[[source]]
+name = "Stack Exchange"
+channel = "social"
+hosts = ["stackexchange.com", "superuser.com", "serverfault.com", "askubuntu.com", "mathoverflow.net"]
+
+[[source]]
+name = "GitHub"
+channel = "social"
+hosts = ["github.com"]
+
+[[source]]
+name = "GitLab"
+channel = "social"
+hosts = ["gitlab.com"]
+
+[[source]]
+name = "Medium"
+channel = "social"
+hosts = ["medium.com"]
+
+[[source]]
+name = "DEV"
+channel = "social"
+hosts = ["dev.to"]
+
+[[source]]
+name = "Quora"
+channel = "social"
+hosts = ["quora.com"]
+
+[[source]]
+name = "VK"
+channel = "social"
+hosts = ["vk.com", "vk.ru"]
+
+[[source]]
+name = "OK"
+channel = "social"
+hosts = ["ok.ru"]
+
+[[source]]
+name = "Weibo"
+channel = "social"
+hosts = ["weibo.com", "weibo.cn"]
+
+[[source]]
+name = "Zhihu"
+channel = "social"
+hosts = ["zhihu.com"]
+
+[[source]]
+name = "Bilibili"
+channel = "social"
+hosts = ["bilibili.com"]
+
+[[source]]
+name = "Tumblr"
+channel = "social"
+hosts = ["tumblr.com"]
+
+[[source]]
+name = "Snapchat"
+channel = "social"
+hosts = ["snapchat.com"]
+
+[[source]]
+name = "Twitch"
+channel = "social"
+hosts = ["twitch.tv"]
+
+[[source]]
+name = "Substack"
+channel = "social"
+hosts = ["substack.com"]
+
+[[source]]
+name = "Flipboard"
+channel = "social"
+hosts = ["flipboard.com"]
+
+[[source]]
+name = "XING"
+channel = "social"
+hosts = ["xing.com"]
+
+[[source]]
+name = "LINE"
+channel = "social"
+hosts = ["line.me"]
+
+[[source]]
+name = "Lemmy"
+channel = "social"
+hosts = ["lemmy.world", "lemmy.ml"]
+
+[[source]]
+name = "Tildes"
+channel = "social"
+hosts = ["tildes.net"]
+
+[[source]]
+name = "Slashdot"
+channel = "social"
+hosts = ["slashdot.org"]
+
+# ---------------------------------------------------------------------------
+# Webmail
+# ---------------------------------------------------------------------------
+
+# Gmail's web client is mail.google.com.
+[[source]]
+name = "Gmail"
+channel = "email"
+hosts = ["mail.google.com"]
+apps = ["com.google.android.gm"]
+
+# Outlook on the web: consumer (outlook.live.com) and Microsoft 365
+# (outlook.office.com, outlook.office365.com, outlook.cloud.microsoft).
+[[source]]
+name = "Outlook"
+channel = "email"
+hosts = ["outlook.live.com", "outlook.office.com", "outlook.office365.com", "outlook.cloud.microsoft"]
+apps = ["com.microsoft.office.outlook"]
+
+# Yahoo Mail, including country variants (mail.yahoo.co.jp is Yahoo Japan's).
+[[source]]
+name = "Yahoo Mail"
+channel = "email"
+hosts = ["mail.yahoo.*"]
+apps = ["com.yahoo.mobile.client.android.mail"]
+
+[[source]]
+name = "Proton Mail"
+channel = "email"
+hosts = ["mail.proton.me", "mail.protonmail.com"]
+apps = ["ch.protonmail.android"]
+
+[[source]]
+name = "Fastmail"
+channel = "email"
+hosts = ["fastmail.com"]
+apps = ["com.fastmail.app"]
+
+# iCloud Mail is served from www.icloud.com/mail.
+[[source]]
+name = "iCloud Mail"
+channel = "email"
+hosts = ["icloud.com"]
+
+# GMX (gmx.net, gmx.de, gmx.com, …).
+[[source]]
+name = "GMX"
+channel = "email"
+hosts = ["gmx.*"]
+
+[[source]]
+name = "WEB.DE"
+channel = "email"
+hosts = ["web.de"]
+
+[[source]]
+name = "Yandex Mail"
+channel = "email"
+hosts = ["mail.yandex.*"]
+
+[[source]]
+name = "Zoho Mail"
+channel = "email"
+hosts = ["mail.zoho.com", "mail.zoho.eu", "mail.zoho.in"]
+
+# Tuta (formerly Tutanota).
+[[source]]
+name = "Tuta"
+channel = "email"
+hosts = ["app.tuta.com", "mail.tutanota.com"]
+
+[[source]]
+name = "AOL Mail"
+channel = "email"
+hosts = ["mail.aol.com"]
+
+[[source]]
+name = "Mail.ru"
+channel = "email"
+hosts = ["mail.ru"]
+
+[[source]]
+name = "Seznam Email"
+channel = "email"
+hosts = ["email.seznam.cz"]
+
+[[source]]
+name = "HEY"
+channel = "email"
+hosts = ["app.hey.com"]
+
+[[source]]
+name = "QQ Mail"
+channel = "email"
+hosts = ["mail.qq.com"]
+
+[[source]]
+name = "NetEase Mail"
+channel = "email"
+hosts = ["mail.163.com", "mail.126.com"]
+
+[[source]]
+name = "T-Online"
+channel = "email"
+hosts = ["email.t-online.de"]
