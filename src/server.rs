@@ -329,13 +329,18 @@ pub fn client_ip(cfg: &ServeConfig, peer: SocketAddr, headers: &HeaderMap) -> Ip
     if !cfg.trust_proxy {
         return peer.ip();
     }
-    let value = match &cfg.client_ip_header {
-        Some(name) => {
-            header_str(headers, name.as_str()).map(|v| v.split(',').next_back().unwrap_or(v))
-        }
-        None => header_str(headers, "x-forwarded-for").and_then(|v| v.split(',').next_back()),
-    };
-    value.and_then(parse_ip).unwrap_or(peer.ip())
+    // The proxy adds its entry last: either appended to the client's header
+    // or as a header line of its own after the client's, so take the last
+    // entry of the last line (an earlier one could be the client's own).
+    let name = cfg.client_ip_header.as_deref().unwrap_or("x-forwarded-for");
+    headers
+        .get_all(name)
+        .iter()
+        .next_back()
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next_back())
+        .and_then(parse_ip)
+        .unwrap_or(peer.ip())
 }
 
 fn parse_ip(s: &str) -> Option<IpAddr> {
@@ -715,6 +720,16 @@ mod tests {
         cfg.client_ip_header = Some("x-real-ip".into());
         assert_eq!(client_ip(&cfg, peer, &h).to_string(), "198.51.100.9");
         cfg.client_ip_header = Some("x-missing".into());
+        assert_eq!(client_ip(&cfg, peer, &h), peer.ip());
+
+        // A proxy that adds its own header line after the client's: the
+        // client's spoofed line comes first and must not win.
+        cfg.client_ip_header = None;
+        let mut h = HeaderMap::new();
+        h.append("x-forwarded-for", HeaderValue::from_static("6.6.6.6"));
+        h.append("x-forwarded-for", HeaderValue::from_static("203.0.113.7"));
+        assert_eq!(client_ip(&cfg, peer, &h).to_string(), "203.0.113.7");
+        h.append("x-forwarded-for", HeaderValue::from_static("garbage"));
         assert_eq!(client_ip(&cfg, peer, &h), peer.ip());
     }
 
