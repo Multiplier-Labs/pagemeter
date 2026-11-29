@@ -270,7 +270,7 @@ fn validate(changes: &SiteChanges) -> Result<(), SiteError> {
     Ok(())
 }
 
-pub fn create(conn: &mut Connection, code: &str, changes: &SiteChanges) -> Result<i64, SiteError> {
+pub fn create(conn: &Connection, code: &str, changes: &SiteChanges) -> Result<i64, SiteError> {
     if !valid_code(code) {
         return Err(SiteError::InvalidCode);
     }
@@ -278,7 +278,7 @@ pub fn create(conn: &mut Connection, code: &str, changes: &SiteChanges) -> Resul
     if changes.add_domains.is_empty() {
         return Err(SiteError::NoDomains);
     }
-    let tx = conn.transaction()?;
+    let tx = crate::db::begin(conn)?;
     let exists: bool = tx
         .query_row("SELECT 1 FROM sites WHERE code = ?", [code], |_| Ok(true))
         .optional()?
@@ -301,9 +301,9 @@ pub fn create(conn: &mut Connection, code: &str, changes: &SiteChanges) -> Resul
     Ok(id)
 }
 
-pub fn update(conn: &mut Connection, code: &str, changes: &SiteChanges) -> Result<(), SiteError> {
+pub fn update(conn: &Connection, code: &str, changes: &SiteChanges) -> Result<(), SiteError> {
     validate(changes)?;
-    let tx = conn.transaction()?;
+    let tx = crate::db::begin(conn)?;
     let id: i64 = tx
         .query_row("SELECT id FROM sites WHERE code = ?", [code], |r| r.get(0))
         .optional()?
@@ -321,7 +321,7 @@ pub fn update(conn: &mut Connection, code: &str, changes: &SiteChanges) -> Resul
     Ok(())
 }
 
-fn apply(tx: &rusqlite::Transaction<'_>, id: i64, c: &SiteChanges) -> Result<(), SiteError> {
+fn apply(tx: &Connection, id: i64, c: &SiteChanges) -> Result<(), SiteError> {
     let set = |col: &str, v: &dyn rusqlite::ToSql| -> rusqlite::Result<usize> {
         tx.execute(
             &format!("UPDATE sites SET {col} = ? WHERE id = ?"),

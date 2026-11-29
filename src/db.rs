@@ -194,6 +194,43 @@ pub fn backup(conn: &Connection, dest: &Path) -> Result<()> {
     Ok(())
 }
 
+/// An atomic block on a SAVEPOINT, which (unlike `BEGIN`) nests inside
+/// other savepoints and transactions. Rolled back unless committed.
+pub struct Atomic<'c> {
+    conn: &'c Connection,
+    done: bool,
+}
+
+pub fn begin(conn: &Connection) -> rusqlite::Result<Atomic<'_>> {
+    conn.execute_batch("SAVEPOINT pm_atomic")?;
+    Ok(Atomic { conn, done: false })
+}
+
+impl Atomic<'_> {
+    pub fn commit(mut self) -> rusqlite::Result<()> {
+        self.conn.execute_batch("RELEASE pm_atomic")?;
+        self.done = true;
+        Ok(())
+    }
+}
+
+impl std::ops::Deref for Atomic<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.conn
+    }
+}
+
+impl Drop for Atomic<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = self
+                .conn
+                .execute_batch("ROLLBACK TO pm_atomic; RELEASE pm_atomic");
+        }
+    }
+}
+
 /// The on-disk size of the database, including the WAL.
 pub fn size_on_disk(path: &Path) -> u64 {
     let main = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);

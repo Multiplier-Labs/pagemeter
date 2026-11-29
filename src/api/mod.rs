@@ -49,7 +49,9 @@ pub struct Pool {
 
 impl std::fmt::Debug for Pool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Pool").field("path", &self.path).finish_non_exhaustive()
+        f.debug_struct("Pool")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
     }
 }
 
@@ -75,7 +77,8 @@ impl Pool {
         tokio::task::spawn_blocking(move || {
             let conn = match pool.conns.lock().unwrap_or_else(|e| e.into_inner()).pop() {
                 Some(c) => c,
-                None => crate::db::open_existing(&pool.path).map_err(|e| ApiError::internal(e.to_string()))?,
+                None => crate::db::open_existing(&pool.path)
+                    .map_err(|e| ApiError::internal(e.to_string()))?,
             };
             let result = f(&conn);
             // A connection left inside a transaction (after a panic in `f`,
@@ -146,13 +149,25 @@ impl ApiError {
         ApiError::new(StatusCode::BAD_REQUEST, "invalid-request", detail)
     }
     pub fn unauthorized() -> ApiError {
-        ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", "sign in or send a valid API token")
+        ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "sign in or send a valid API token",
+        )
     }
     pub fn forbidden() -> ApiError {
-        ApiError::new(StatusCode::FORBIDDEN, "forbidden", "you don't have access to this")
+        ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "you don't have access to this",
+        )
     }
     pub fn not_found(what: &str) -> ApiError {
-        ApiError::new(StatusCode::NOT_FOUND, "not-found", format!("{what} not found"))
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            "not-found",
+            format!("{what} not found"),
+        )
     }
     pub fn conflict(detail: impl Into<String>) -> ApiError {
         ApiError::new(StatusCode::CONFLICT, "conflict", detail)
@@ -160,19 +175,31 @@ impl ApiError {
     pub fn internal(detail: impl Into<String>) -> ApiError {
         let detail = detail.into();
         tracing::error!(error = %detail, "API request failed");
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "something went wrong")
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            "something went wrong",
+        )
     }
     pub fn too_many(retry_after: i64) -> ApiError {
         ApiError {
             retry_after: Some(retry_after),
-            ..ApiError::new(StatusCode::TOO_MANY_REQUESTS, "rate-limited", "too many attempts; try again later")
+            ..ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate-limited",
+                "too many attempts; try again later",
+            )
         }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let title = self.status.canonical_reason().unwrap_or("Error").to_string();
+        let title = self
+            .status
+            .canonical_reason()
+            .unwrap_or("Error")
+            .to_string();
         let body = Problem {
             kind: format!("https://pagemeter.io/problems/{}", self.kind),
             title,
@@ -180,10 +207,13 @@ impl IntoResponse for ApiError {
             detail: self.detail,
         };
         let mut resp = (self.status, Json(body)).into_response();
-        resp.headers_mut()
-            .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/problem+json"));
+        resp.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json"),
+        );
         if let Some(s) = self.retry_after {
-            resp.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(s.max(1)));
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(s.max(1)));
         }
         resp
     }
@@ -200,7 +230,9 @@ impl From<AccountError> for ApiError {
                 e.to_string(),
             ),
             AccountError::LastOwner => ApiError::conflict(e.to_string()),
-            AccountError::Rejected => ApiError::new(StatusCode::UNAUTHORIZED, "rejected", "not accepted"),
+            AccountError::Rejected => {
+                ApiError::new(StatusCode::UNAUTHORIZED, "rejected", "not accepted")
+            }
             AccountError::Locked(s) => ApiError::too_many(s),
             AccountError::Db(e) => ApiError::internal(e.to_string()),
         }
@@ -220,7 +252,11 @@ impl From<crate::sites::SiteError> for ApiError {
             S::NotFound => ApiError::not_found("site"),
             S::Exists => ApiError::conflict(e.to_string()),
             S::Db(e) => ApiError::internal(e.to_string()),
-            _ => ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation", e.to_string()),
+            _ => ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation",
+                e.to_string(),
+            ),
         }
     }
 }
@@ -292,7 +328,10 @@ impl Limits {
     }
 
     pub fn clear(&self, key: &str) {
-        self.windows.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+        self.windows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(key);
     }
 }
 
@@ -312,7 +351,11 @@ pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 /// `Set-Cookie` for a cookie on the instance's base path.
 pub fn set_cookie(cfg: &ServeConfig, name: &str, value: &str, max_age: i64) -> HeaderValue {
-    let path = if cfg.base_path.is_empty() { "/" } else { cfg.base_path.as_str() };
+    let path = if cfg.base_path.is_empty() {
+        "/"
+    } else {
+        cfg.base_path.as_str()
+    };
     let secure = if cfg.insecure_cookies { "" } else { "; Secure" };
     HeaderValue::from_str(&format!(
         "{name}={value}; Path={path}; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}"
@@ -406,11 +449,22 @@ where
             return Err(ApiError::unauthorized());
         };
         if !is_safe(&parts.method) {
-            let csrf = parts.headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("");
+            let csrf = parts
+                .headers
+                .get(CSRF_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
             if !same_origin(parts)
-                || !crate::auth::token::constant_time_eq(csrf.as_bytes(), session.csrf_token.as_bytes())
+                || !crate::auth::token::constant_time_eq(
+                    csrf.as_bytes(),
+                    session.csrf_token.as_bytes(),
+                )
             {
-                return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf", "missing or invalid CSRF token"));
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "csrf",
+                    "missing or invalid CSRF token",
+                ));
             }
         }
         Ok(Auth(Principal::User { user, session }))
@@ -418,7 +472,11 @@ where
 }
 
 /// The client IP as seen by the server (proxy headers only when trusted).
-pub fn client_ip(state: &ApiState, parts_headers: &HeaderMap, peer: std::net::SocketAddr) -> IpAddr {
+pub fn client_ip(
+    state: &ApiState,
+    parts_headers: &HeaderMap,
+    peer: std::net::SocketAddr,
+) -> IpAddr {
     crate::server::client_ip(&state.cfg, peer, parts_headers)
 }
 
@@ -451,7 +509,9 @@ struct SecurityAddon;
 
 impl utoipa::Modify for SecurityAddon {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
+        use utoipa::openapi::security::{
+            ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme,
+        };
         let c = openapi.components.get_or_insert_with(Default::default);
         c.add_security_scheme(
             "bearer",
@@ -477,7 +537,9 @@ pub fn routes(state: ApiState) -> (axum::Router, utoipa::openapi::OpenApi) {
         .nest("/api/v1", api)
         .split_for_parts();
     doc.servers = None;
-    let doc_json: Arc<str> = serde_json::to_string_pretty(&doc).expect("OpenAPI serialises").into();
+    let doc_json: Arc<str> = serde_json::to_string_pretty(&doc)
+        .expect("OpenAPI serialises")
+        .into();
     let router = router
         .route(
             "/api/v1/openapi.json",
@@ -486,7 +548,6 @@ pub fn routes(state: ApiState) -> (axum::Router, utoipa::openapi::OpenApi) {
                 async move { ([(header::CONTENT_TYPE, "application/json")], d.to_string()) }
             }),
         )
-        .fallback(|| async { ApiError::not_found("endpoint") })
         .with_state(state);
     (router, doc)
 }
@@ -500,6 +561,8 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         .merge(stats::routes())
         .merge(tokens::routes())
         .merge(count::routes());
-    let (_, doc) = OpenApiRouter::with_openapi(ApiDoc::openapi()).nest("/api/v1", api).split_for_parts();
+    let (_, doc) = OpenApiRouter::with_openapi(ApiDoc::openapi())
+        .nest("/api/v1", api)
+        .split_for_parts();
     doc
 }

@@ -49,25 +49,55 @@ pub struct AppState {
 }
 
 /// Build the router for `state`, mounted under the configured base path.
-pub fn router(state: AppState) -> Router {
-    let api = Router::new()
+/// Maximum body of an API request (500 server-side events fit easily).
+pub const MAX_API_BODY: usize = 1024 * 1024;
+
+/// Build the router: collection endpoints, tracker, health checks and the
+/// API, mounted under the configured base path.
+pub fn router(state: AppState, api: Router) -> Router {
+    let collection = Router::new()
         .route(
             "/api/event",
             axum::routing::post(collect).options(preflight),
         )
         .route("/api/pixel.gif", get(pixel))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
         .route("/p.js", get(tracker))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        .layer(DefaultBodyLimit::max(MAX_BODY))
-        .layer(middleware::from_fn_with_state(state.clone(), observe))
         .with_state(state.clone());
+    let all = collection
+        .merge(api.layer(DefaultBodyLimit::max(MAX_API_BODY)))
+        .route(
+            "/api/v1/{*rest}",
+            axum::routing::any(|| async { crate::api::ApiError::not_found("endpoint") }),
+        )
+        .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn_with_state(state.clone(), observe));
     let base = state.cfg.base_path.clone();
     if base.is_empty() {
-        api
+        all
     } else {
-        Router::new().nest(&base, api)
+        Router::new().nest(&base, all)
     }
+}
+
+/// Web hardening headers (§10). The collection endpoints and the tracker
+/// keep their CORS headers; these don't affect them.
+async fn security_headers(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    let h = resp.headers_mut();
+    h.entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        ));
+    h.entry(header::X_CONTENT_TYPE_OPTIONS)
+        .or_insert(HeaderValue::from_static("nosniff"));
+    h.entry(header::REFERRER_POLICY)
+        .or_insert(HeaderValue::from_static("same-origin"));
+    h.entry(header::X_FRAME_OPTIONS)
+        .or_insert(HeaderValue::from_static("DENY"));
+    resp
 }
 
 /// Record request latency per route.
@@ -80,6 +110,7 @@ async fn observe(State(state): State<AppState>, req: Request, next: Next) -> Res
         "/p.js" => "/p.js",
         "/healthz" => "/healthz",
         "/readyz" => "/readyz",
+        p if p.starts_with("/api/v1/") => "/api/v1",
         _ => "other",
     };
     let started = Instant::now();
@@ -390,6 +421,13 @@ impl Running {
 pub async fn start(cfg: ServeConfig) -> Result<Running, BoxError> {
     let cfg = Arc::new(cfg);
     let conn = crate::db::open(&cfg.db)?;
+    if let Some(token) = crate::accounts::ensure_setup_token(&conn, &cfg.db)? {
+        tracing::warn!(
+            setup_token = %token,
+            file = %crate::accounts::setup_token_path(&cfg.db).display(),
+            "no users yet: open the dashboard and claim this instance with the setup token"
+        );
+    }
     let sites = Arc::new(Registry::new(crate::sites::load_all(&conn)?));
     let mut config_version = crate::sites::config_version(&conn)?;
     let geo = Arc::new(match &cfg.geoip {
@@ -468,7 +506,14 @@ pub async fn start(cfg: ServeConfig) -> Result<Running, BoxError> {
         .into(),
         cfg: cfg.clone(),
     };
-    let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
+    let api_state = crate::api::ApiState {
+        pool: Arc::new(crate::api::Pool::new(cfg.db.clone())),
+        cfg: cfg.clone(),
+        ingestor: ingestor.clone(),
+        limits: Arc::new(crate::api::Limits::default()),
+    };
+    let (api, _) = crate::api::routes(api_state);
+    let app = router(state, api).into_make_service_with_connect_info::<SocketAddr>();
     let listener = tokio::net::TcpListener::bind(cfg.listen).await?;
     let addr = listener.local_addr()?;
     {

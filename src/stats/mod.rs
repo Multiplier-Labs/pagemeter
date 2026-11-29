@@ -421,7 +421,7 @@ impl std::str::FromStr for Metric {
 }
 
 /// A value with its comparison.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct Value2 {
     pub value: Option<f64>,
     pub previous: Option<f64>,
@@ -445,7 +445,7 @@ fn value2(cur: Option<f64>, prev: Option<f64>) -> Value2 {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct Summary {
     pub visitors: Value2,
     pub visits: Value2,
@@ -519,21 +519,23 @@ pub fn summary(conn: &Connection, site: &SiteRef, q: &Query) -> Result<Summary> 
 // ---------------------------------------------------------------------------
 // Time series
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct Point {
     /// Local start of the bucket (RFC 3339, or a date for day/week/month).
     pub label: String,
     pub start: i64,
     pub end: i64,
+    #[schema(value_type = HashMap<String, Option<f64>>)]
     pub values: HashMap<&'static str, Option<f64>>,
     /// The aligned comparison bucket, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<HashMap<String, Option<f64>>>)]
     pub previous: Option<HashMap<&'static str, Option<f64>>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct TimeSeries {
     pub granularity: &'static str,
     pub metrics: Vec<&'static str>,
@@ -690,7 +692,7 @@ impl Default for BreakdownOptions {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct Item {
     /// The value as stored (and as used in filters), e.g. a path, a country
     /// code or `search` for a channel. Empty for "unknown".
@@ -716,7 +718,7 @@ pub struct Item {
     pub change: Option<f64>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct Breakdown {
     pub dimension: &'static str,
     /// Number of distinct values (for pagination).
@@ -1114,7 +1116,7 @@ pub fn breakdown(
 // ---------------------------------------------------------------------------
 // Trending (§8.5)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct TrendItem {
     pub value: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1126,7 +1128,7 @@ pub struct TrendItem {
     pub relative_change: Option<f64>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct Trending {
     pub dimension: &'static str,
     /// Items with fewer visitors than this in both periods are left out.
@@ -1219,7 +1221,7 @@ pub fn trending(
 // ---------------------------------------------------------------------------
 // Realtime (§8.6)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct FeedItem {
     pub kind: &'static str,
     pub path: String,
@@ -1233,7 +1235,7 @@ pub struct FeedItem {
     pub seconds_ago: i64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct Realtime {
     pub live_visitors: i64,
     /// Page views per minute for the last 30 minutes, oldest first; the

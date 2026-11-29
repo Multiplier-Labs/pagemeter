@@ -43,12 +43,14 @@ impl Role {
 
 impl std::str::FromStr for Role {
     type Err = AccountError;
-    fn from_str(s: &str) -> Result<Self, AccountError> {
+    fn from_str(s: &str) -> std::result::Result<Self, AccountError> {
         match s {
             "owner" => Ok(Role::Owner),
             "admin" => Ok(Role::Admin),
             "viewer" => Ok(Role::Viewer),
-            _ => Err(AccountError::Invalid(format!("unknown role {s:?} (owner, admin or viewer)"))),
+            _ => Err(AccountError::Invalid(format!(
+                "unknown role {s:?} (owner, admin or viewer)"
+            ))),
         }
     }
 }
@@ -77,7 +79,11 @@ impl std::fmt::Display for AccountError {
             AccountError::Invalid(m) => f.write_str(m),
             AccountError::LastOwner => f.write_str("the instance needs at least one owner"),
             AccountError::Rejected => f.write_str("not accepted"),
-            AccountError::Locked(s) => write!(f, "too many attempts; try again in {} minutes", (s + 59) / 60),
+            AccountError::Locked(s) => write!(
+                f,
+                "too many attempts; try again in {} minutes",
+                (s + 59) / 60
+            ),
             AccountError::Db(e) => write!(f, "database error: {e}"),
         }
     }
@@ -104,40 +110,7 @@ pub fn valid_email(email: &str) -> bool {
         && matches!(e.split_once('@'), Some((l, d)) if !l.is_empty() && d.contains('.') && !d.starts_with('.') && !d.ends_with('.') && !d.contains('@'))
 }
 
-/// An atomic block on a SAVEPOINT, which (unlike `BEGIN`) nests inside
-/// other savepoints and transactions. Rolled back unless committed.
-pub struct Atomic<'c> {
-    conn: &'c Connection,
-    done: bool,
-}
-
-pub fn begin(conn: &Connection) -> Result<Atomic<'_>> {
-    conn.execute_batch("SAVEPOINT pm_atomic")?;
-    Ok(Atomic { conn, done: false })
-}
-
-impl Atomic<'_> {
-    pub fn commit(mut self) -> Result<()> {
-        self.conn.execute_batch("RELEASE pm_atomic")?;
-        self.done = true;
-        Ok(())
-    }
-}
-
-impl std::ops::Deref for Atomic<'_> {
-    type Target = Connection;
-    fn deref(&self) -> &Connection {
-        self.conn
-    }
-}
-
-impl Drop for Atomic<'_> {
-    fn drop(&mut self) {
-        if !self.done {
-            let _ = self.conn.execute_batch("ROLLBACK TO pm_atomic; RELEASE pm_atomic");
-        }
-    }
-}
+use crate::db::begin;
 
 // ---------------------------------------------------------------------------
 // Users
@@ -168,7 +141,8 @@ impl User {
     }
 }
 
-const USER_COLUMNS: &str = "id, email, name, role, totp_enabled, password_hash IS NOT NULL, created_at";
+const USER_COLUMNS: &str =
+    "id, email, name, role, totp_enabled, password_hash IS NOT NULL, created_at";
 
 fn user_from_row(conn: &Connection, r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
     let id: i64 = r.get(0)?;
@@ -202,22 +176,30 @@ pub fn user_count(conn: &Connection) -> Result<i64> {
 }
 
 pub fn get_user(conn: &Connection, id: i64) -> Result<User> {
-    conn.query_row(&format!("SELECT {USER_COLUMNS} FROM users WHERE id = ?"), [id], |r| user_from_row(conn, r))
-        .optional()?
-        .ok_or(AccountError::NotFound)
+    conn.query_row(
+        &format!("SELECT {USER_COLUMNS} FROM users WHERE id = ?"),
+        [id],
+        |r| user_from_row(conn, r),
+    )
+    .optional()?
+    .ok_or(AccountError::NotFound)
 }
 
 pub fn find_user(conn: &Connection, email: &str) -> Result<Option<User>> {
     Ok(conn
-        .query_row(&format!("SELECT {USER_COLUMNS} FROM users WHERE email = ?"), [email.trim()], |r| {
-            user_from_row(conn, r)
-        })
+        .query_row(
+            &format!("SELECT {USER_COLUMNS} FROM users WHERE email = ?"),
+            [email.trim()],
+            |r| user_from_row(conn, r),
+        )
         .optional()?)
 }
 
 pub fn list_users(conn: &Connection) -> Result<Vec<User>> {
     let mut stmt = conn.prepare(&format!("SELECT {USER_COLUMNS} FROM users ORDER BY email"))?;
-    let users = stmt.query_map([], |r| user_from_row(conn, r))?.collect::<rusqlite::Result<_>>()?;
+    let users = stmt
+        .query_map([], |r| user_from_row(conn, r))?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(users)
 }
 
@@ -236,7 +218,10 @@ fn set_sites(conn: &Connection, user_id: i64, codes: &[String]) -> Result<()> {
     let ids = site_ids(conn, codes)?;
     conn.execute("DELETE FROM user_sites WHERE user_id = ?", [user_id])?;
     for id in ids {
-        conn.execute("INSERT OR IGNORE INTO user_sites (user_id, site_id) VALUES (?, ?)", [user_id, id])?;
+        conn.execute(
+            "INSERT OR IGNORE INTO user_sites (user_id, site_id) VALUES (?, ?)",
+            [user_id, id],
+        )?;
     }
     Ok(())
 }
@@ -266,7 +251,14 @@ pub fn create_user(
     tx.execute(
         "INSERT INTO users (email, name, role, password_hash, password_changed_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?)",
-        params![email, name.trim(), role.as_str(), hash, hash.as_ref().map(|_| t), t],
+        params![
+            email,
+            name.trim(),
+            role.as_str(),
+            hash,
+            hash.as_ref().map(|_| t),
+            t
+        ],
     )?;
     let id = tx.last_insert_rowid();
     set_sites(&tx, id, sites)?;
@@ -275,7 +267,11 @@ pub fn create_user(
 }
 
 fn owner_count(conn: &Connection) -> Result<i64> {
-    Ok(conn.query_row("SELECT count(*) FROM users WHERE role = 'owner'", [], |r| r.get(0))?)
+    Ok(
+        conn.query_row("SELECT count(*) FROM users WHERE role = 'owner'", [], |r| {
+            r.get(0)
+        })?,
+    )
 }
 
 #[derive(Debug, Default, Clone)]
@@ -292,10 +288,16 @@ pub fn update_user(conn: &Connection, id: i64, c: &UserChanges) -> Result<User> 
         if user.role == Role::Owner && role != Role::Owner && owner_count(&tx)? <= 1 {
             return Err(AccountError::LastOwner);
         }
-        tx.execute("UPDATE users SET role = ? WHERE id = ?", params![role.as_str(), id])?;
+        tx.execute(
+            "UPDATE users SET role = ? WHERE id = ?",
+            params![role.as_str(), id],
+        )?;
     }
     if let Some(name) = &c.name {
-        tx.execute("UPDATE users SET name = ? WHERE id = ?", params![name.trim(), id])?;
+        tx.execute(
+            "UPDATE users SET name = ? WHERE id = ?",
+            params![name.trim(), id],
+        )?;
     }
     if let Some(sites) = &c.sites {
         set_sites(&tx, id, sites)?;
@@ -318,7 +320,12 @@ pub fn delete_user(conn: &Connection, id: i64) -> Result<()> {
 
 /// Set a new password and end the user's sessions, except `keep` (§10:
 /// changing the password ends all other sessions).
-pub fn set_password(conn: &Connection, user_id: i64, new_password: &str, keep: Option<i64>) -> Result<()> {
+pub fn set_password(
+    conn: &Connection,
+    user_id: i64,
+    new_password: &str,
+    keep: Option<i64>,
+) -> Result<()> {
     let user = get_user(conn, user_id)?;
     password::check_policy(new_password, &user.email).map_err(AccountError::Policy)?;
     let hash = password::hash(new_password);
@@ -338,9 +345,11 @@ pub fn set_password(conn: &Connection, user_id: i64, new_password: &str, keep: O
 /// Check an email and password. Unknown accounts take as long as known ones.
 pub fn check_password(conn: &Connection, email: &str, password_plain: &str) -> Result<User> {
     let row: Option<(i64, Option<String>)> = conn
-        .query_row("SELECT id, password_hash FROM users WHERE email = ?", [email.trim()], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
+        .query_row(
+            "SELECT id, password_hash FROM users WHERE email = ?",
+            [email.trim()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .optional()?;
     match row {
         Some((id, Some(hash))) => {
@@ -363,9 +372,16 @@ pub fn check_password(conn: &Connection, email: &str, password_plain: &str) -> R
     }
 }
 
-pub fn verify_current_password(conn: &Connection, user_id: i64, password_plain: &str) -> Result<()> {
-    let hash: Option<String> =
-        conn.query_row("SELECT password_hash FROM users WHERE id = ?", [user_id], |r| r.get(0))?;
+pub fn verify_current_password(
+    conn: &Connection,
+    user_id: i64,
+    password_plain: &str,
+) -> Result<()> {
+    let hash: Option<String> = conn.query_row(
+        "SELECT password_hash FROM users WHERE id = ?",
+        [user_id],
+        |r| r.get(0),
+    )?;
     match hash {
         Some(h) if password::verify(password_plain, &h) => Ok(()),
         _ => Err(AccountError::Rejected),
@@ -380,14 +396,19 @@ pub fn verify_current_password(conn: &Connection, user_id: i64, password_plain: 
 pub fn totp_begin(conn: &Connection, user_id: i64, issuer: &str) -> Result<(String, String)> {
     let user = get_user(conn, user_id)?;
     if user.totp_enabled {
-        return Err(AccountError::Invalid("two-factor authentication is already on".into()));
+        return Err(AccountError::Invalid(
+            "two-factor authentication is already on".into(),
+        ));
     }
     let secret = totp::generate_secret();
     conn.execute(
         "UPDATE users SET totp_secret = ?, totp_last_step = NULL WHERE id = ?",
         params![secret, user_id],
     )?;
-    Ok((totp::base32_encode(&secret), totp::otpauth_uri(&secret, issuer, &user.email)))
+    Ok((
+        totp::base32_encode(&secret),
+        totp::otpauth_uri(&secret, issuer, &user.email),
+    ))
 }
 
 /// Confirm enrolment with a code; turns TOTP on and returns 10 new
@@ -399,7 +420,9 @@ pub fn totp_enable(conn: &Connection, user_id: i64, code: &str, at: i64) -> Resu
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     if enabled {
-        return Err(AccountError::Invalid("two-factor authentication is already on".into()));
+        return Err(AccountError::Invalid(
+            "two-factor authentication is already on".into(),
+        ));
     }
     let secret = secret.ok_or_else(|| AccountError::Invalid("start enrolment first".into()))?;
     let step = totp::verify(&secret, code, at, None).ok_or(AccountError::Rejected)?;
@@ -418,14 +441,19 @@ fn replace_recovery_codes(conn: &Connection, user_id: i64) -> Result<Vec<String>
     let codes = token::recovery_codes();
     for c in &codes {
         let h = token::hash_token(&token::normalize_recovery_code(c));
-        conn.execute("INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)", params![user_id, h])?;
+        conn.execute(
+            "INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)",
+            params![user_id, h],
+        )?;
     }
     Ok(codes)
 }
 
 pub fn regenerate_recovery_codes(conn: &Connection, user_id: i64) -> Result<Vec<String>> {
     if !get_user(conn, user_id)?.totp_enabled {
-        return Err(AccountError::Invalid("two-factor authentication is off".into()));
+        return Err(AccountError::Invalid(
+            "two-factor authentication is off".into(),
+        ));
     }
     let tx = begin(conn)?;
     let codes = replace_recovery_codes(&tx, user_id)?;
@@ -459,7 +487,13 @@ pub fn recovery_codes_left(conn: &Connection, user_id: i64) -> Result<i64> {
 /// Check a TOTP code or a recovery code. `failures` is the caller's count of
 /// recent failures for this account; at [`MFA_MAX_FAILURES`] the account is
 /// locked for [`MFA_LOCK_SECONDS`].
-pub fn check_second_factor(conn: &Connection, user_id: i64, code: &str, at: i64, failures: u32) -> Result<()> {
+pub fn check_second_factor(
+    conn: &Connection,
+    user_id: i64,
+    code: &str,
+    at: i64,
+    failures: u32,
+) -> Result<()> {
     let (secret, last_step, locked_until): (Option<Vec<u8>>, Option<i64>, Option<i64>) = conn.query_row(
         "SELECT totp_secret, totp_last_step, locked_until FROM users WHERE id = ? AND totp_enabled = 1",
         [user_id],
@@ -475,7 +509,10 @@ pub fn check_second_factor(conn: &Connection, user_id: i64, code: &str, at: i64,
         && code_digits.len() == totp::DIGITS as usize
         && let Some(step) = totp::verify(secret, &code_digits, at, last_step)
     {
-        conn.execute("UPDATE users SET totp_last_step = ? WHERE id = ?", params![step, user_id])?;
+        conn.execute(
+            "UPDATE users SET totp_last_step = ? WHERE id = ?",
+            params![step, user_id],
+        )?;
         return Ok(());
     }
     let h = token::hash_token(&token::normalize_recovery_code(code));
@@ -527,10 +564,17 @@ fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
     })
 }
 
-const SESSION_COLUMNS: &str = "id, user_id, mfa_pending, csrf_token, client, created_at, last_seen_at, expires_at";
+const SESSION_COLUMNS: &str =
+    "id, user_id, mfa_pending, csrf_token, client, created_at, last_seen_at, expires_at";
 
 /// Create a session; returns the cookie token (shown once) and the session.
-pub fn create_session(conn: &Connection, user_id: i64, mfa_pending: bool, client: &str, at: i64) -> Result<(String, Session)> {
+pub fn create_session(
+    conn: &Connection,
+    user_id: i64,
+    mfa_pending: bool,
+    client: &str,
+    at: i64,
+) -> Result<(String, Session)> {
     let secret = token::random_token();
     let csrf = token::random_token();
     conn.execute(
@@ -557,7 +601,9 @@ pub fn create_session(conn: &Connection, user_id: i64, mfa_pending: bool, client
 /// Find a live session by its cookie token, extending its expiry.
 pub fn lookup_session(conn: &Connection, secret: &str, at: i64) -> Result<Option<Session>> {
     let s = conn
-        .prepare_cached(&format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE token_hash = ?"))?
+        .prepare_cached(&format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions WHERE token_hash = ?"
+        ))?
         .query_row([token::hash_token(secret)], session_from_row)
         .optional()?;
     let Some(mut s) = s else { return Ok(None) };
@@ -577,7 +623,10 @@ pub fn lookup_session(conn: &Connection, secret: &str, at: i64) -> Result<Option
 }
 
 pub fn complete_mfa(conn: &Connection, session_id: i64) -> Result<()> {
-    conn.execute("UPDATE sessions SET mfa_pending = 0 WHERE id = ?", [session_id])?;
+    conn.execute(
+        "UPDATE sessions SET mfa_pending = 0 WHERE id = ?",
+        [session_id],
+    )?;
     Ok(())
 }
 
@@ -586,13 +635,18 @@ pub fn list_sessions(conn: &Connection, user_id: i64, at: i64) -> Result<Vec<Ses
         "SELECT {SESSION_COLUMNS} FROM sessions WHERE user_id = ? AND expires_at > ? AND mfa_pending = 0
          ORDER BY last_seen_at DESC"
     ))?;
-    let rows = stmt.query_map(params![user_id, at], session_from_row)?.collect::<rusqlite::Result<_>>()?;
+    let rows = stmt
+        .query_map(params![user_id, at], session_from_row)?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
 
 /// Revoke one of the user's sessions.
 pub fn delete_session(conn: &Connection, user_id: i64, session_id: i64) -> Result<()> {
-    let n = conn.execute("DELETE FROM sessions WHERE id = ? AND user_id = ?", [session_id, user_id])?;
+    let n = conn.execute(
+        "DELETE FROM sessions WHERE id = ? AND user_id = ?",
+        [session_id, user_id],
+    )?;
     if n == 0 {
         return Err(AccountError::NotFound);
     }
@@ -635,7 +689,11 @@ pub fn is_trusted_browser(conn: &Connection, user_id: i64, secret: &str, at: i64
         .is_some())
 }
 
-pub fn list_trusted_browsers(conn: &Connection, user_id: i64, at: i64) -> Result<Vec<TrustedBrowser>> {
+pub fn list_trusted_browsers(
+    conn: &Connection,
+    user_id: i64,
+    at: i64,
+) -> Result<Vec<TrustedBrowser>> {
     let mut stmt = conn.prepare(
         "SELECT id, client, created_at, expires_at FROM trusted_browsers WHERE user_id = ? AND expires_at > ?
          ORDER BY created_at DESC",
@@ -654,7 +712,10 @@ pub fn list_trusted_browsers(conn: &Connection, user_id: i64, at: i64) -> Result
 }
 
 pub fn revoke_trusted_browser(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
-    let n = conn.execute("DELETE FROM trusted_browsers WHERE id = ? AND user_id = ?", [id, user_id])?;
+    let n = conn.execute(
+        "DELETE FROM trusted_browsers WHERE id = ? AND user_id = ?",
+        [id, user_id],
+    )?;
     if n == 0 {
         return Err(AccountError::NotFound);
     }
@@ -693,7 +754,14 @@ fn invite_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Invite> {
 const INVITE_COLUMNS: &str = "id, email, role, sites, user_id, created_at, expires_at";
 
 /// Invite a new user. Returns the one-time token for the link.
-pub fn create_invite(conn: &Connection, email: &str, role: Role, sites: &[String], created_by: Option<i64>, at: i64) -> Result<String> {
+pub fn create_invite(
+    conn: &Connection,
+    email: &str,
+    role: Role,
+    sites: &[String],
+    created_by: Option<i64>,
+    at: i64,
+) -> Result<String> {
     let email = email.trim();
     if !valid_email(email) {
         return Err(AccountError::Invalid("invalid email address".into()));
@@ -721,11 +789,19 @@ pub fn create_invite(conn: &Connection, email: &str, role: Role, sites: &[String
 
 /// A one-time link for an existing user to set a new password (imported
 /// users, forgotten passwords). Earlier unused links for them are revoked.
-pub fn create_password_link(conn: &Connection, user_id: i64, created_by: Option<i64>, at: i64) -> Result<String> {
+pub fn create_password_link(
+    conn: &Connection,
+    user_id: i64,
+    created_by: Option<i64>,
+    at: i64,
+) -> Result<String> {
     let user = get_user(conn, user_id)?;
     let secret = token::random_token();
     let tx = begin(conn)?;
-    tx.execute("DELETE FROM invites WHERE user_id = ? AND used_at IS NULL", [user_id])?;
+    tx.execute(
+        "DELETE FROM invites WHERE user_id = ? AND used_at IS NULL",
+        [user_id],
+    )?;
     tx.execute(
         "INSERT INTO invites (token_hash, email, role, sites, user_id, created_by, created_at, expires_at)
          VALUES (?, ?, ?, '[]', ?, ?, ?, ?)",
@@ -748,20 +824,39 @@ pub fn invite_for_token(conn: &Connection, secret: &str, at: i64) -> Result<Opti
 
 /// Use a link: create the invited user (or set the existing user's
 /// password). Returns the user id.
-pub fn accept_invite(conn: &Connection, secret: &str, name: Option<&str>, password_plain: &str, at: i64) -> Result<i64> {
+pub fn accept_invite(
+    conn: &Connection,
+    secret: &str,
+    name: Option<&str>,
+    password_plain: &str,
+    at: i64,
+) -> Result<i64> {
     let invite = invite_for_token(conn, secret, at)?.ok_or(AccountError::Rejected)?;
     let tx = begin(conn)?;
     let user_id = match invite.user_id {
         Some(uid) => {
             set_password(&tx, uid, password_plain, None)?;
             if let Some(n) = name {
-                tx.execute("UPDATE users SET name = ? WHERE id = ?", params![n.trim(), uid])?;
+                tx.execute(
+                    "UPDATE users SET name = ? WHERE id = ?",
+                    params![n.trim(), uid],
+                )?;
             }
             uid
         }
-        None => create_user(&tx, &invite.email, name.unwrap_or(""), invite.role, Some(password_plain), &invite.sites)?,
+        None => create_user(
+            &tx,
+            &invite.email,
+            name.unwrap_or(""),
+            invite.role,
+            Some(password_plain),
+            &invite.sites,
+        )?,
     };
-    tx.execute("UPDATE invites SET used_at = ? WHERE id = ?", params![at, invite.id])?;
+    tx.execute(
+        "UPDATE invites SET used_at = ? WHERE id = ?",
+        params![at, invite.id],
+    )?;
     tx.commit()?;
     Ok(user_id)
 }
@@ -770,7 +865,9 @@ pub fn list_invites(conn: &Connection, at: i64) -> Result<Vec<Invite>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {INVITE_COLUMNS} FROM invites WHERE used_at IS NULL AND expires_at > ? ORDER BY created_at DESC"
     ))?;
-    let rows = stmt.query_map([at], invite_from_row)?.collect::<rusqlite::Result<_>>()?;
+    let rows = stmt
+        .query_map([at], invite_from_row)?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
 
@@ -795,21 +892,31 @@ pub fn parse_scopes(list: &[String]) -> Result<u8> {
             "read" => SCOPE_READ,
             "count" => SCOPE_COUNT,
             "admin" => SCOPE_ADMIN,
-            other => return Err(AccountError::Invalid(format!("unknown scope {other:?} (read, count or admin)"))),
+            other => {
+                return Err(AccountError::Invalid(format!(
+                    "unknown scope {other:?} (read, count or admin)"
+                )));
+            }
         };
     }
     if s == 0 {
-        return Err(AccountError::Invalid("a token needs at least one scope".into()));
+        return Err(AccountError::Invalid(
+            "a token needs at least one scope".into(),
+        ));
     }
     Ok(s)
 }
 
 pub fn scope_names(s: u8) -> Vec<&'static str> {
-    [(SCOPE_READ, "read"), (SCOPE_COUNT, "count"), (SCOPE_ADMIN, "admin")]
-        .into_iter()
-        .filter(|(b, _)| s & b != 0)
-        .map(|(_, n)| n)
-        .collect()
+    [
+        (SCOPE_READ, "read"),
+        (SCOPE_COUNT, "count"),
+        (SCOPE_ADMIN, "admin"),
+    ]
+    .into_iter()
+    .filter(|(b, _)| s & b != 0)
+    .map(|(_, n)| n)
+    .collect()
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -838,7 +945,8 @@ impl ApiToken {
     }
 }
 
-const TOKEN_COLUMNS: &str = "id, prefix, name, scopes, all_sites, user_id, created_at, expires_at, last_used_at";
+const TOKEN_COLUMNS: &str =
+    "id, prefix, name, scopes, all_sites, user_id, created_at, expires_at, last_used_at";
 
 fn token_from_row(conn: &Connection, r: &rusqlite::Row<'_>) -> rusqlite::Result<ApiToken> {
     let id: i64 = r.get(0)?;
@@ -883,7 +991,9 @@ pub fn create_token(
 ) -> Result<(String, ApiToken)> {
     let name = name.trim();
     if name.is_empty() || name.len() > 100 {
-        return Err(AccountError::Invalid("a token needs a name of at most 100 characters".into()));
+        return Err(AccountError::Invalid(
+            "a token needs a name of at most 100 characters".into(),
+        ));
     }
     if !all_sites && sites.is_empty() {
         return Err(AccountError::Invalid("choose sites, or all sites".into()));
@@ -902,12 +1012,17 @@ pub fn create_token(
     let id = tx.last_insert_rowid();
     if !all_sites {
         for s in ids {
-            tx.execute("INSERT INTO token_sites (token_id, site_id) VALUES (?, ?)", [id, s])?;
+            tx.execute(
+                "INSERT INTO token_sites (token_id, site_id) VALUES (?, ?)",
+                [id, s],
+            )?;
         }
     }
-    let t = tx.query_row(&format!("SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE id = ?"), [id], |r| {
-        token_from_row(&tx, r)
-    })?;
+    let t = tx.query_row(
+        &format!("SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE id = ?"),
+        [id],
+        |r| token_from_row(&tx, r),
+    )?;
     tx.commit()?;
     Ok((secret, t))
 }
@@ -944,22 +1059,31 @@ pub fn authenticate_token(conn: &Connection, secret: &str, at: i64) -> Result<Op
             },
         )
         .optional()?;
-    let Some((hash, mut t)) = row else { return Ok(None) };
-    if !token::constant_time_eq(&hash, &token::hash_token(full)) || t.expires_at.is_some_and(|e| e <= at) {
+    let Some((hash, mut t)) = row else {
+        return Ok(None);
+    };
+    if !token::constant_time_eq(&hash, &token::hash_token(full))
+        || t.expires_at.is_some_and(|e| e <= at)
+    {
         return Ok(None);
     }
     if !t.all_sites {
         let mut stmt = conn.prepare_cached(
             "SELECT s.id, s.code FROM token_sites t JOIN sites s ON s.id = t.site_id WHERE t.token_id = ?",
         )?;
-        for row in stmt.query_map([t.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+        for row in stmt.query_map([t.id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })? {
             let (i, c) = row?;
             t.site_ids.push(i);
             t.sites.push(c);
         }
     }
     if t.last_used_at.is_none_or(|l| at - l >= 60) {
-        conn.execute("UPDATE api_tokens SET last_used_at = ? WHERE id = ?", [at, t.id])?;
+        conn.execute(
+            "UPDATE api_tokens SET last_used_at = ? WHERE id = ?",
+            [at, t.id],
+        )?;
         t.last_used_at = Some(at);
     }
     Ok(Some(t))
@@ -967,24 +1091,42 @@ pub fn authenticate_token(conn: &Connection, secret: &str, at: i64) -> Result<Op
 
 pub fn list_tokens(conn: &Connection, user_id: Option<i64>) -> Result<Vec<ApiToken>> {
     let (sql, uid) = match user_id {
-        Some(u) => (format!("SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC"), Some(u)),
-        None => (format!("SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE ?1 IS NULL ORDER BY created_at DESC"), None),
+        Some(u) => (
+            format!(
+                "SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC"
+            ),
+            Some(u),
+        ),
+        None => (
+            format!(
+                "SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE ?1 IS NULL ORDER BY created_at DESC"
+            ),
+            None,
+        ),
     };
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([uid], |r| token_from_row(conn, r))?.collect::<rusqlite::Result<_>>()?;
+    let rows = stmt
+        .query_map([uid], |r| token_from_row(conn, r))?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
 
 pub fn get_token(conn: &Connection, id: i64) -> Result<ApiToken> {
-    conn.query_row(&format!("SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE id = ?"), [id], |r| token_from_row(conn, r))
-        .optional()?
-        .ok_or(AccountError::NotFound)
+    conn.query_row(
+        &format!("SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE id = ?"),
+        [id],
+        |r| token_from_row(conn, r),
+    )
+    .optional()?
+    .ok_or(AccountError::NotFound)
 }
 
 pub fn find_token_by_prefix(conn: &Connection, prefix: &str) -> Result<ApiToken> {
-    conn.query_row(&format!("SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE prefix = ?"), [prefix], |r| {
-        token_from_row(conn, r)
-    })
+    conn.query_row(
+        &format!("SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE prefix = ?"),
+        [prefix],
+        |r| token_from_row(conn, r),
+    )
     .optional()?
     .ok_or(AccountError::NotFound)
 }
@@ -1005,7 +1147,10 @@ pub enum Principal {
     /// A signed-in dashboard user.
     User { user: User, session: Session },
     /// An API token, with its creator if it has one.
-    Token { token: ApiToken, owner: Option<User> },
+    Token {
+        token: ApiToken,
+        owner: Option<User>,
+    },
 }
 
 impl Principal {
@@ -1050,10 +1195,15 @@ impl Principal {
     /// admin who made them); admin tokens covering all sites.
     pub fn can_create_site(&self) -> bool {
         let all = match self {
-            Principal::Token { token, .. } => token.all_sites && token.scope_bits & SCOPE_ADMIN != 0,
+            Principal::Token { token, .. } => {
+                token.all_sites && token.scope_bits & SCOPE_ADMIN != 0
+            }
             Principal::User { .. } => true,
         };
-        all && (self.as_instance() || self.user().is_some_and(|u| matches!(u.role, Role::Owner | Role::Admin)))
+        all && (self.as_instance()
+            || self
+                .user()
+                .is_some_and(|u| matches!(u.role, Role::Owner | Role::Admin)))
     }
 
     /// Managing users and invitations: owners in the dashboard.
@@ -1099,14 +1249,23 @@ pub fn ensure_setup_token(conn: &Connection, db: &Path) -> Result<Option<String>
         opts.mode(0o600);
     }
     use std::io::Write;
-    let mut f = opts.open(&path).map_err(|e| AccountError::Invalid(format!("writing {}: {e}", path.display())))?;
+    let mut f = opts
+        .open(&path)
+        .map_err(|e| AccountError::Invalid(format!("writing {}: {e}", path.display())))?;
     writeln!(f, "{t}").map_err(|e| AccountError::Invalid(e.to_string()))?;
     Ok(Some(t))
 }
 
 /// Claim the instance: check the setup token, create the owner and delete
 /// the token file.
-pub fn claim(conn: &Connection, db: &Path, setup_token: &str, email: &str, name: &str, password_plain: &str) -> Result<i64> {
+pub fn claim(
+    conn: &Connection,
+    db: &Path,
+    setup_token: &str,
+    email: &str,
+    name: &str,
+    password_plain: &str,
+) -> Result<i64> {
     let expected = std::fs::read_to_string(setup_token_path(db)).unwrap_or_default();
     let expected = expected.trim();
     if expected.is_empty()

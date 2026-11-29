@@ -204,6 +204,18 @@ impl Recorder {
         }
     }
 
+    /// End every visit in progress, keeping what visitors did today (so the
+    /// first-of-the-day flags stay right). Used for past days, whose rows
+    /// compaction may move at any time.
+    pub fn end_visits(&mut self) {
+        for v in self.visitors.values_mut() {
+            if let Some(exit) = v.visit.as_ref().and_then(|visit| visit.exit) {
+                first(&mut v.seen.exits, exit);
+            }
+            v.visit = None;
+        }
+    }
+
     /// Visitors with state in memory (for tests and diagnostics).
     pub fn visitors(&self) -> usize {
         self.visitors.len()

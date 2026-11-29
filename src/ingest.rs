@@ -106,8 +106,13 @@ pub fn is_local_address(ip: IpAddr) -> bool {
 /// lost on restart.
 #[derive(Debug)]
 struct Salt {
-    inner: RwLock<(i64, [u8; 32])>,
+    /// (epoch, key) for the current UTC day and up to two days before it,
+    /// for server-side events with past timestamps (§4.5: up to 48 h).
+    inner: RwLock<Vec<(i64, [u8; 32])>>,
 }
+
+/// How many past UTC days keep a salt.
+pub const PAST_EPOCHS: i64 = 2;
 
 fn random_key() -> [u8; 32] {
     let mut key = [0u8; 32];
@@ -118,23 +123,34 @@ fn random_key() -> [u8; 32] {
 impl Salt {
     fn new() -> Salt {
         Salt {
-            inner: RwLock::new((i64::MIN, [0; 32])),
+            inner: RwLock::new(Vec::new()),
         }
     }
 
-    /// The salt for the UTC day containing `ts`, rotating if needed.
-    fn for_epoch(&self, epoch: i64) -> [u8; 32] {
+    /// The salt for a UTC day (epoch), creating it (and rotating) as
+    /// needed. `None` for days older than the kept window.
+    fn for_epoch(&self, epoch: i64) -> Option<[u8; 32]> {
         {
             let g = self.inner.read().unwrap_or_else(|e| e.into_inner());
-            if g.0 >= epoch {
-                return g.1;
+            if let Some((_, k)) = g.iter().find(|(e, _)| *e == epoch) {
+                return Some(*k);
+            }
+            if g.iter().any(|(e, _)| epoch < e - PAST_EPOCHS) {
+                return None;
             }
         }
         let mut g = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        if g.0 < epoch {
-            *g = (epoch, random_key());
+        if let Some((_, k)) = g.iter().find(|(e, _)| *e == epoch) {
+            return Some(*k);
         }
-        g.1
+        let newest = g.iter().map(|(e, _)| *e).max().unwrap_or(epoch).max(epoch);
+        if epoch < newest - PAST_EPOCHS {
+            return None;
+        }
+        let key = random_key();
+        g.push((epoch, key));
+        g.retain(|(e, _)| *e >= newest - PAST_EPOCHS);
+        Some(key)
     }
 }
 
@@ -268,7 +284,30 @@ impl Ingestor {
     pub fn submit(&self, raw: RawHit, meta: &RequestMeta) -> Result<(), DropReason> {
         let now = jiff::Timestamp::now().as_second();
         let result = self
-            .prepare(raw, meta, now)
+            .prepare(raw, meta, now, false)
+            .and_then(|hit| self.enqueue(hit));
+        match result {
+            Ok(()) => {
+                self.metrics
+                    .accepted
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Err(reason) => self.metrics.drop_hit(reason),
+        }
+        result
+    }
+
+    /// Process a server-side event (§4.5) with its own timestamp, IP and
+    /// user agent. Skips the browser-only checks (prefetch, rate limit,
+    /// origin); an empty user agent isn't treated as a bot.
+    pub fn submit_server(
+        &self,
+        raw: RawHit,
+        meta: &RequestMeta,
+        ts: i64,
+    ) -> Result<(), DropReason> {
+        let result = self
+            .prepare(raw, meta, ts, true)
             .and_then(|hit| self.enqueue(hit));
         match result {
             Ok(()) => {
@@ -308,15 +347,17 @@ impl Ingestor {
         raw: RawHit,
         meta: &RequestMeta,
         now: i64,
+        server: bool,
     ) -> Result<PendingHit, DropReason> {
         let site = self.sites.get(&raw.site).ok_or(DropReason::UnknownSite)?;
         if !site.enabled {
             return Err(DropReason::UnknownSite);
         }
-        if meta.prefetch {
+        if !server && meta.prefetch {
             return Err(DropReason::Prefetch);
         }
-        if bots::is_bot(&meta.user_agent) {
+        // Server-side events may come without a user agent.
+        if (!server || !meta.user_agent.is_empty()) && bots::is_bot(&meta.user_agent) {
             return Err(DropReason::Bot);
         }
         if let Some(ip) = meta.ip {
@@ -326,7 +367,7 @@ impl Ingestor {
             if site.is_ignored_ip(ip) {
                 return Err(DropReason::IgnoredIp);
             }
-            if !self.rate.allow(canonical_ip(ip), now) {
+            if !server && !self.rate.allow(canonical_ip(ip), now) {
                 return Err(DropReason::RateLimit);
             }
         }
@@ -391,7 +432,7 @@ impl Ingestor {
             .or_else(|| meta.accept_language.as_deref().and_then(accept_language));
 
         let epoch = now.div_euclid(86_400);
-        let salt = self.salt.for_epoch(epoch);
+        let salt = self.salt.for_epoch(epoch).ok_or(DropReason::Invalid)?;
         let visitor = visitor_id(&salt, site.id, meta.ip, &meta.user_agent);
 
         Ok(PendingHit {
@@ -469,7 +510,9 @@ struct Writer {
     conn: Connection,
     metrics: Arc<Metrics>,
     ok: Arc<std::sync::atomic::AtomicBool>,
-    recorder: Recorder,
+    /// One recorder per UTC day: today's for live traffic, and earlier days'
+    /// for server-side events with past timestamps.
+    recorders: std::collections::BTreeMap<i64, Recorder>,
 }
 
 impl Writer {
@@ -482,7 +525,7 @@ impl Writer {
             conn,
             metrics,
             ok,
-            recorder: Recorder::new(),
+            recorders: Default::default(),
         }
     }
 
@@ -534,25 +577,42 @@ impl Writer {
 
     fn write(&mut self, batch: &mut Vec<PendingHit>) {
         let started = Instant::now();
-        let result = self.recorder.record(&self.conn, batch);
-        self.metrics.batch_write.observe(started.elapsed());
-        match result {
-            Ok(reloads) => {
-                for _ in 0..reloads {
-                    self.metrics.drop_hit(DropReason::Reload);
+        let newest = batch.iter().map(|h| h.epoch).max().unwrap_or(0);
+        let newest = newest.max(self.recorders.keys().next_back().copied().unwrap_or(newest));
+        let mut by_epoch: std::collections::BTreeMap<i64, Vec<PendingHit>> = Default::default();
+        for hit in batch.drain(..) {
+            by_epoch.entry(hit.epoch).or_default().push(hit);
+        }
+        let mut ok = true;
+        for (epoch, hits) in by_epoch {
+            let rec = self.recorders.entry(epoch).or_default();
+            match rec.record(&self.conn, &hits) {
+                Ok(reloads) => {
+                    for _ in 0..reloads {
+                        self.metrics.drop_hit(DropReason::Reload);
+                    }
                 }
-                self.ok.store(true, std::sync::atomic::Ordering::Relaxed);
+                Err(e) => {
+                    tracing::error!(error = %e, hits = hits.len(), "writing batch failed");
+                    for _ in 0..hits.len() {
+                        self.metrics.drop_hit(DropReason::WriteError);
+                    }
+                    ok = false;
+                }
             }
-            Err(e) => {
-                tracing::error!(error = %e, hits = batch.len(), "writing batch failed");
-                for _ in 0..batch.len() {
-                    self.metrics.drop_hit(DropReason::WriteError);
-                }
-                self.ok.store(false, std::sync::atomic::Ordering::Relaxed);
+            if epoch < newest {
+                // Past days may be compacted at any time, so their visits
+                // don't continue across batches.
+                rec.end_visits();
             }
         }
-        batch.clear();
-        self.recorder.prune(jiff::Timestamp::now().as_second());
+        self.metrics.batch_write.observe(started.elapsed());
+        self.ok.store(ok, std::sync::atomic::Ordering::Relaxed);
+        self.recorders.retain(|e, _| *e >= newest - PAST_EPOCHS);
+        let now = jiff::Timestamp::now().as_second();
+        for r in self.recorders.values_mut() {
+            r.prune(now);
+        }
     }
 }
 
@@ -667,12 +727,19 @@ mod tests {
     #[test]
     fn salt_rotates_per_day_and_ids_differ() {
         let s = Salt::new();
-        let a = s.for_epoch(100);
-        assert_eq!(a, s.for_epoch(100));
-        let b = s.for_epoch(101);
+        let a = s.for_epoch(100).unwrap();
+        assert_eq!(a, s.for_epoch(100).unwrap());
+        let b = s.for_epoch(101).unwrap();
         assert_ne!(a, b);
-        // An old epoch after rotation gets the current salt, not a new one.
-        assert_eq!(s.for_epoch(100), b);
+        // Past days within the window keep their own salt.
+        assert_eq!(s.for_epoch(100), Some(a));
+        let c = s.for_epoch(103).unwrap();
+        assert_eq!(s.for_epoch(101), Some(b), "two days back");
+        assert_eq!(s.for_epoch(100), None, "three days back is gone");
+        assert!(
+            s.for_epoch(102).is_some_and(|k| k != c),
+            "a missing past day gets a fresh salt"
+        );
         let ip = Some("198.51.100.7".parse().unwrap());
         assert_ne!(visitor_id(&a, 1, ip, "ua"), visitor_id(&b, 1, ip, "ua"));
         assert_ne!(visitor_id(&a, 1, ip, "ua"), visitor_id(&a, 2, ip, "ua"));
