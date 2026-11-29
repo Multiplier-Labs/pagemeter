@@ -7,6 +7,8 @@
 #![forbid(unsafe_code)]
 
 pub mod accounts;
+pub mod api;
+pub mod auth;
 pub mod bench;
 pub mod bench_query;
 pub mod bots;
