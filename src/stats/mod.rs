@@ -679,6 +679,9 @@ pub struct BreakdownOptions {
     pub offset: usize,
     pub search: Option<String>,
     pub sort: Sort,
+    /// Add each item's visitors per bucket (the period's default
+    /// granularity).
+    pub sparkline: bool,
 }
 
 impl Default for BreakdownOptions {
@@ -688,6 +691,7 @@ impl Default for BreakdownOptions {
             offset: 0,
             search: None,
             sort: Sort::Visitors,
+            sparkline: false,
         }
     }
 }
@@ -716,6 +720,9 @@ pub struct Item {
     /// Relative change in visitors.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change: Option<f64>,
+    /// Visitors per bucket of the period (with `sparkline`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sparkline: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -762,7 +769,8 @@ fn present(d: Dimension, key: String) -> (String, Option<String>) {
 }
 
 /// A grouped row: stored key, counts and page title (for page dimensions).
-type Row = (String, Counts, Option<String>);
+/// (stored key, counts, page title, group id).
+type Row = (String, Counts, Option<String>, u32);
 
 /// Counts for one value: visitors, page views (events for the event
 /// dimension), visits.
@@ -1034,7 +1042,7 @@ fn breakdown_rows(
             {
                 return None;
             }
-            Some((key, c, title))
+            Some((key, c, title, k))
         })
         .collect();
     let total = rows.len() as i64;
@@ -1060,6 +1068,55 @@ fn breakdown_rows(
     Ok((rows, total, visitors))
 }
 
+/// Visitors per bucket for the wanted groups (group id → row index).
+#[allow(clippy::too_many_arguments)]
+fn sparklines(
+    conn: &Connection,
+    site: &SiteRef,
+    r: &Range,
+    preds: &[Pred],
+    dim: Dimension,
+    g: &Grouping,
+    wanted: &HashMap<u32, usize>,
+    buckets: &[Bucket],
+) -> Result<Vec<Vec<i64>>> {
+    let mut out = vec![vec![0i64; buckets.len()]; wanted.len()];
+    let find = |t: i64| {
+        let i = buckets.partition_point(|b| b.start <= t);
+        (i > 0 && t < buckets[i - 1].end).then(|| i - 1)
+    };
+    let dflag = dimension_flag(dim);
+    scan(conn, site, r, preds, |d, sel| {
+        if dim.is_hit_level() {
+            for (h, ok) in sel.hits.iter().enumerate() {
+                let (kind, key, flag) = match dim {
+                    Dimension::Page => (0, d.h_path[h], HIT_FIRST_PAGE),
+                    _ => (1, d.h_event[h], HIT_FIRST_EVENT),
+                };
+                if *ok
+                    && d.h_kind[h] == kind
+                    && d.h_flags[h] & flag != 0
+                    && let Some(row) = wanted.get(&key)
+                    && let Some(b) = find(d.h_ts[h])
+                {
+                    out[*row][b] += 1;
+                }
+            }
+        } else {
+            for (v, ok) in sel.visits.iter().enumerate() {
+                if *ok
+                    && d.v_flags[v] & dflag != 0
+                    && let Some(row) = wanted.get(&g.group(visit_raw(dim, d, v)))
+                    && let Some(b) = find(d.v_start[v])
+                {
+                    out[*row][b] += 1;
+                }
+            }
+        }
+    })?;
+    Ok(out)
+}
+
 pub fn breakdown(
     conn: &Connection,
     site: &SiteRef,
@@ -1081,13 +1138,23 @@ pub fn breakdown(
             let keys: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
             let (p, _, _) =
                 breakdown_rows(conn, site, c, &preds, &q.filters, d, &g, Some(&keys), opts)?;
-            Some(p.into_iter().map(|(k, c, _)| (k, c)).collect())
+            Some(p.into_iter().map(|(k, c, _, _)| (k, c)).collect())
         }
         None => None,
     };
+    let sparks = if opts.sparkline && !rows.is_empty() {
+        let wanted: HashMap<u32, usize> = rows.iter().enumerate().map(|(i, r)| (r.3, i)).collect();
+        let buckets = period::buckets(&q.range, period::default_granularity(&q.range), &site.tz)?;
+        Some(sparklines(
+            conn, site, &q.range, &preds, d, &g, &wanted, &buckets,
+        )?)
+    } else {
+        None
+    };
     let items = rows
         .into_iter()
-        .map(|(key, c, title)| {
+        .enumerate()
+        .map(|(i, (key, c, title, _))| {
             let p = prev
                 .as_ref()
                 .map(|m| m.get(&key).copied().unwrap_or_default());
@@ -1102,6 +1169,7 @@ pub fn breakdown(
                 previous_visitors: p.map(|p| p.visitors),
                 previous_pageviews: p.map(|p| p.count),
                 change: p.and_then(|p| change(Some(c.visitors as f64), Some(p.visitors as f64))),
+                sparkline: sparks.as_ref().map(|s| s[i].clone()),
             }
         })
         .collect();
@@ -1162,10 +1230,10 @@ pub fn trending(
     let (prev, _, _) = breakdown_rows(conn, site, compare, &preds, &q.filters, d, &g, None, &opts)?;
     let min_visitors = ((total * 0.005).ceil() as i64).max(3);
     let mut map: HashMap<String, (i64, i64, Option<String>)> = HashMap::new();
-    for (k, c, t) in cur {
+    for (k, c, t, _) in cur {
         map.entry(k).or_insert((0, 0, t)).0 = c.visitors;
     }
-    for (k, c, t) in prev {
+    for (k, c, t, _) in prev {
         let e = map.entry(k).or_insert((0, 0, t));
         e.1 = c.visitors;
     }

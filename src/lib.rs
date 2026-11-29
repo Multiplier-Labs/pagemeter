@@ -15,6 +15,7 @@ pub mod bots;
 pub mod classify;
 pub mod cli;
 pub mod config;
+pub mod dashboard;
 pub mod db;
 pub mod geo;
 pub mod ingest;

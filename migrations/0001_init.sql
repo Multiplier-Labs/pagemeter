@@ -29,6 +29,11 @@ CREATE TABLE sites (
     excluded_paths     TEXT    NOT NULL DEFAULT '',
     -- NULL keeps data forever.
     retention_months   INTEGER,
+    -- Public dashboard at /share/<slug> (§9.4); NULL when not public. The
+    -- live feed and the referrer-URL dimension are hidden unless enabled.
+    public_slug        TEXT UNIQUE,
+    public_feed        INTEGER NOT NULL DEFAULT 0,
+    public_referrers   INTEGER NOT NULL DEFAULT 0,
     created_at         INTEGER NOT NULL
 ) STRICT;
 

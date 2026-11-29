@@ -48,6 +48,12 @@ pub struct SiteSettings {
     pub ignored_ips: Vec<String>,
     /// Months of data kept: 6, 12, 24 or 36; null keeps everything.
     pub retention_months: Option<u32>,
+    /// The public dashboard's slug (`/share/<slug>`), if the site is public.
+    pub public_slug: Option<String>,
+    /// The public dashboard shows the live feed (otherwise only the count).
+    pub public_feed: bool,
+    /// The public dashboard shows referrer URLs.
+    pub public_referrers: bool,
 }
 
 fn info(conn: &Connection, s: &Site, admin: bool) -> ApiResult<SiteInfo> {
@@ -75,6 +81,9 @@ fn info(conn: &Connection, s: &Site, admin: bool) -> ApiResult<SiteInfo> {
             excluded_paths: s.excluded_paths.clone(),
             ignored_ips: s.ignored_ips.iter().map(|n| n.to_string()).collect(),
             retention_months: s.retention_months,
+            public_slug: s.public_slug.clone(),
+            public_feed: s.public_feed,
+            public_referrers: s.public_referrers,
         }),
     })
 }
@@ -150,6 +159,13 @@ pub struct SettingsChanges {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<u32>)]
     pub retention_months: Option<Option<u32>>,
+    /// Make the dashboard public at `/share/<slug>`, or private again.
+    pub public: Option<bool>,
+    /// Replace the public link (the old one stops working).
+    #[serde(default)]
+    pub regenerate_public_slug: bool,
+    pub public_feed: Option<bool>,
+    pub public_referrers: Option<bool>,
 }
 
 /// Distinguish an absent field (`None`) from `null` (`Some(None)`).
@@ -165,6 +181,10 @@ fn changes(site: Option<&Site>, c: SettingsChanges) -> SiteChanges {
         strip_params: c.strip_params,
         excluded_paths: c.excluded_paths,
         retention_months: c.retention_months,
+        public: c.public,
+        regenerate_public_slug: c.regenerate_public_slug,
+        public_feed: c.public_feed,
+        public_referrers: c.public_referrers,
         ..Default::default()
     };
     if let Some(ips) = c.ignored_ips {

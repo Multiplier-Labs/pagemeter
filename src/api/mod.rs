@@ -10,6 +10,8 @@
 
 pub mod account;
 pub mod count;
+pub mod instance;
+pub mod share;
 pub mod sites;
 pub mod stats;
 pub mod tokens;
@@ -107,6 +109,8 @@ pub struct ApiState {
     pub limits: Arc<Limits>,
     /// Sends invitation emails when SMTP is configured.
     pub mailer: Option<Arc<crate::mail::Mailer>>,
+    /// A DB-IP database is in use (the UI shows its attribution).
+    pub dbip: bool,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -503,6 +507,7 @@ pub fn client_ip(
         (name = "stats", description = "Statistics (read scope)"),
         (name = "tokens", description = "API tokens"),
         (name = "events", description = "Server-side counting (count scope)"),
+        (name = "public", description = "Public dashboards (no authentication)"),
     )
 )]
 struct ApiDoc;
@@ -534,7 +539,9 @@ pub fn routes(state: ApiState) -> (axum::Router, utoipa::openapi::OpenApi) {
         .merge(sites::routes())
         .merge(stats::routes())
         .merge(tokens::routes())
-        .merge(count::routes());
+        .merge(count::routes())
+        .merge(instance::routes())
+        .merge(share::routes());
     let (router, mut doc) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .nest("/api/v1", api)
         .split_for_parts();
@@ -562,7 +569,9 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         .merge(sites::routes())
         .merge(stats::routes())
         .merge(tokens::routes())
-        .merge(count::routes());
+        .merge(count::routes())
+        .merge(instance::routes())
+        .merge(share::routes());
     let (_, doc) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .nest("/api/v1", api)
         .split_for_parts();

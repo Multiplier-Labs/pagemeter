@@ -28,6 +28,10 @@ pub struct Site {
     pub excluded_paths: Vec<String>,
     pub ignored_ips: Vec<IpNet>,
     pub retention_months: Option<u32>,
+    /// Public dashboard slug (§9.4), if the site is public.
+    pub public_slug: Option<String>,
+    pub public_feed: bool,
+    pub public_referrers: bool,
 }
 
 impl Site {
@@ -146,7 +150,8 @@ pub fn load_all(conn: &Connection) -> rusqlite::Result<Vec<Site>> {
     }
     let mut stmt = conn.prepare(
         "SELECT id, code, name, timezone, enabled, include_subdomains, allow_local, honour_gpc,
-                strip_all_query, strip_params, excluded_paths, retention_months
+                strip_all_query, strip_params, excluded_paths, retention_months,
+                public_slug, public_feed, public_referrers
          FROM sites ORDER BY code",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -168,6 +173,9 @@ pub fn load_all(conn: &Connection) -> rusqlite::Result<Vec<Site>> {
             excluded_paths: split_lines(&r.get::<_, String>(10)?),
             ignored_ips: ips.remove(&id).unwrap_or_default(),
             retention_months: r.get(11)?,
+            public_slug: r.get(12)?,
+            public_feed: r.get(13)?,
+            public_referrers: r.get(14)?,
         })
     })?;
     rows.collect()
@@ -206,6 +214,12 @@ pub struct SiteChanges {
     pub remove_domains: Vec<String>,
     pub add_ignored_ips: Vec<String>,
     pub remove_ignored_ips: Vec<String>,
+    /// Make the dashboard public (creating a slug) or private (dropping it).
+    pub public: Option<bool>,
+    /// Replace the public slug, revoking the old link.
+    pub regenerate_public_slug: bool,
+    pub public_feed: Option<bool>,
+    pub public_referrers: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -358,6 +372,31 @@ fn apply(tx: &Connection, id: i64, c: &SiteChanges) -> Result<(), SiteError> {
     if let Some(v) = c.retention_months {
         set("retention_months", &v)?;
     }
+    if let Some(v) = c.public_feed {
+        set("public_feed", &v)?;
+    }
+    if let Some(v) = c.public_referrers {
+        set("public_referrers", &v)?;
+    }
+    let new_slug = || crate::auth::token::random_token()[..16].to_string();
+    match c.public {
+        Some(false) => {
+            tx.execute("UPDATE sites SET public_slug = NULL WHERE id = ?", [id])?;
+        }
+        Some(true) => {
+            tx.execute(
+                "UPDATE sites SET public_slug = ? WHERE id = ? AND public_slug IS NULL",
+                params![new_slug(), id],
+            )?;
+        }
+        None => {}
+    }
+    if c.regenerate_public_slug {
+        tx.execute(
+            "UPDATE sites SET public_slug = ? WHERE id = ? AND public_slug IS NOT NULL",
+            params![new_slug(), id],
+        )?;
+    }
     for d in &c.add_domains {
         let d = normalize_domain(d).ok_or_else(|| SiteError::InvalidDomain(d.clone()))?;
         tx.execute(
@@ -466,6 +505,9 @@ mod tests {
             excluded_paths: vec!["/admin/*".into(), "/preview".into()],
             ignored_ips: vec![parse_ip_or_cidr("203.0.113.0/24").unwrap()],
             retention_months: None,
+            public_slug: None,
+            public_feed: false,
+            public_referrers: false,
         }
     }
 

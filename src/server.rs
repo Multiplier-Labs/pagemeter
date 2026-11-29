@@ -67,6 +67,7 @@ pub fn router(state: AppState, api: Router) -> Router {
         .route("/readyz", get(readyz))
         .with_state(state.clone());
     let all = collection
+        .merge(crate::dashboard::routes(&state.cfg.base_path))
         .merge(api.layer(DefaultBodyLimit::max(MAX_API_BODY)))
         .route(
             "/api/v1/{*rest}",
@@ -439,6 +440,7 @@ pub async fn start(cfg: ServeConfig) -> Result<Running, BoxError> {
         None => Geo::none(),
     });
     let metrics = Arc::new(Metrics::default());
+    let geo_dbip = geo.is_dbip();
     let (ingestor, writer) = Ingestor::start(
         cfg.db.clone(),
         sites.clone(),
@@ -515,6 +517,7 @@ pub async fn start(cfg: ServeConfig) -> Result<Running, BoxError> {
         cfg: cfg.clone(),
         ingestor: ingestor.clone(),
         limits: Arc::new(crate::api::Limits::default()),
+        dbip: geo_dbip,
         mailer: match (&cfg.smtp_url, &cfg.smtp_from, &cfg.public_url) {
             (Some(url), Some(from), Some(public)) => {
                 Some(Arc::new(crate::mail::Mailer::new(url, from, public)?))

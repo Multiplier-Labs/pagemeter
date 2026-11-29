@@ -359,6 +359,27 @@
         ]
       }
     },
+    "/api/v1/instance": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Version and display facts (no authentication needed).",
+        "operationId": "instance",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/invites": {
       "get": {
         "tags": [
@@ -866,6 +887,545 @@
         ]
       }
     },
+    "/api/v1/share/{slug}": {
+      "get": {
+        "tags": [
+          "public"
+        ],
+        "summary": "A public dashboard's site.",
+        "operationId": "shared_site",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedSite"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/share/{slug}/breakdown/{dimension}": {
+      "get": {
+        "tags": [
+          "public"
+        ],
+        "summary": "A breakdown on a public dashboard (no referrer URLs unless enabled).",
+        "operationId": "breakdown",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dimension",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "`today`, `yesterday`, `7d`, `28d`, `30d` (default), `90d`, `mtd`,\n`last_month`, `ytd`, `12mo` or `all`; or use `start` and `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "description": "First day (YYYY-MM-DD, site time zone), with `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "Last day, inclusive.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "compare",
+            "in": "query",
+            "description": "`previous` (default), `year` or `none`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "`<dimension>:<op>:<value>`, repeatable; op is `is`, `is_not` or\n`contains`; `|` separates alternative values.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–1000, default 10.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive substring of the value.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`visitors` (default) or `pageviews`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sparkline",
+            "in": "query",
+            "description": "`true` adds each item's visitors per day (or hour) as `sparkline`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakdownResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/share/{slug}/realtime": {
+      "get": {
+        "tags": [
+          "public"
+        ],
+        "summary": "Live numbers of a public dashboard; the feed only if enabled.",
+        "operationId": "realtime",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "feed",
+            "in": "query",
+            "description": "Recent page views and events to list (0–50, default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RealtimeResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/share/{slug}/summary": {
+      "get": {
+        "tags": [
+          "public"
+        ],
+        "summary": "Summary metrics of a public dashboard.",
+        "operationId": "summary",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "`today`, `yesterday`, `7d`, `28d`, `30d` (default), `90d`, `mtd`,\n`last_month`, `ytd`, `12mo` or `all`; or use `start` and `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "description": "First day (YYYY-MM-DD, site time zone), with `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "Last day, inclusive.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "compare",
+            "in": "query",
+            "description": "`previous` (default), `year` or `none`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "`<dimension>:<op>:<value>`, repeatable; op is `is`, `is_not` or\n`contains`; `|` separates alternative values.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/share/{slug}/timeseries": {
+      "get": {
+        "tags": [
+          "public"
+        ],
+        "summary": "Time series of a public dashboard.",
+        "operationId": "timeseries",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "`today`, `yesterday`, `7d`, `28d`, `30d` (default), `90d`, `mtd`,\n`last_month`, `ytd`, `12mo` or `all`; or use `start` and `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "description": "First day (YYYY-MM-DD, site time zone), with `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "Last day, inclusive.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "compare",
+            "in": "query",
+            "description": "`previous` (default), `year` or `none`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "`<dimension>:<op>:<value>`, repeatable; op is `is`, `is_not` or\n`contains`; `|` separates alternative values.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "metric",
+            "in": "query",
+            "description": "Comma-separated metrics (default `visitors,pageviews`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "granularity",
+            "in": "query",
+            "description": "`minute` (periods of one day), `hour`, `day`, `week` or `month`;\ndefaults to the period's length.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/share/{slug}/trending": {
+      "get": {
+        "tags": [
+          "public"
+        ],
+        "summary": "Trending items on a public dashboard.",
+        "operationId": "trending",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "`today`, `yesterday`, `7d`, `28d`, `30d` (default), `90d`, `mtd`,\n`last_month`, `ytd`, `12mo` or `all`; or use `start` and `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "description": "First day (YYYY-MM-DD, site time zone), with `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "Last day, inclusive.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "compare",
+            "in": "query",
+            "description": "`previous` (default), `year` or `none`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "`<dimension>:<op>:<value>`, repeatable; op is `is`, `is_not` or\n`contains`; `|` separates alternative values.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "dimension",
+            "in": "query",
+            "description": "Dimension to rank (default `page`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Items per list, default 10.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendingResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sites": {
       "get": {
         "tags": [
@@ -1219,6 +1779,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "sparkline",
+            "in": "query",
+            "description": "`true` adds each item's visitors per day (or hour) as `sparkline`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -2354,6 +2923,27 @@
           }
         }
       },
+      "Instance": {
+        "type": "object",
+        "required": [
+          "version",
+          "dbip_attribution",
+          "base_path"
+        ],
+        "properties": {
+          "base_path": {
+            "type": "string",
+            "description": "The dashboard and API are served under this path prefix."
+          },
+          "dbip_attribution": {
+            "type": "boolean",
+            "description": "Location data comes from DB-IP, whose licence asks for attribution."
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "Invite": {
         "type": "object",
         "required": [
@@ -2473,6 +3063,17 @@
             ],
             "format": "double",
             "description": "Share of the period's visitors (0–1)."
+          },
+          "sparkline": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Visitors per bucket of the period (with `sparkline`)."
           },
           "value": {
             "type": "string",
@@ -2978,6 +3579,29 @@
             },
             "description": "Replaces the list of ignored IPs and CIDR ranges."
           },
+          "public": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Make the dashboard public at `/share/<slug>`, or private again."
+          },
+          "public_feed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "public_referrers": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "regenerate_public_slug": {
+            "type": "boolean",
+            "description": "Replace the public link (the old one stops working)."
+          },
           "retention_months": {
             "type": [
               "integer",
@@ -3024,6 +3648,43 @@
           "setup_token": {
             "type": "string",
             "description": "From the startup log or the `.setup-token` file next to the database."
+          }
+        }
+      },
+      "SharedSite": {
+        "type": "object",
+        "required": [
+          "name",
+          "timezone",
+          "feed",
+          "referrers"
+        ],
+        "properties": {
+          "feed": {
+            "type": "boolean",
+            "description": "The live feed is shown (otherwise only the live count)."
+          },
+          "first_data": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_data": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "referrers": {
+            "type": "boolean",
+            "description": "The referrer-URL dimension is available."
+          },
+          "timezone": {
+            "type": "string"
           }
         }
       },
@@ -3094,7 +3755,9 @@
           "strip_all_query",
           "strip_params",
           "excluded_paths",
-          "ignored_ips"
+          "ignored_ips",
+          "public_feed",
+          "public_referrers"
         ],
         "properties": {
           "allow_local": {
@@ -3114,6 +3777,21 @@
             "items": {
               "type": "string"
             }
+          },
+          "public_feed": {
+            "type": "boolean",
+            "description": "The public dashboard shows the live feed (otherwise only the count)."
+          },
+          "public_referrers": {
+            "type": "boolean",
+            "description": "The public dashboard shows referrer URLs."
+          },
+          "public_slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The public dashboard's slug (`/share/<slug>`), if the site is public."
           },
           "retention_months": {
             "type": [
@@ -3589,6 +4267,10 @@
     {
       "name": "events",
       "description": "Server-side counting (count scope)"
+    },
+    {
+      "name": "public",
+      "description": "Public dashboards (no authentication)"
     }
   ]
 }

@@ -66,6 +66,8 @@ pub struct BreakdownParams {
     search: Option<String>,
     /// `visitors` (default) or `pageviews`.
     sort: Option<String>,
+    /// `true` adds each item's visitors per day (or hour) as `sparkline`.
+    sparkline: Option<bool>,
 }
 
 #[derive(Debug, IntoParams)]
@@ -180,6 +182,35 @@ pub fn resolve_query(
     ))
 }
 
+/// Breakdown options from query parameters.
+pub fn breakdown_options(params: &Params) -> ApiResult<BreakdownOptions> {
+    Ok(BreakdownOptions {
+        limit: params.usize("limit")?.unwrap_or(10),
+        offset: params.usize("offset")?.unwrap_or(0),
+        search: params.get("search").map(String::from),
+        sort: match params.get("sort") {
+            Some(v) => v.parse::<Sort>()?,
+            None => Sort::Visitors,
+        },
+        sparkline: matches!(params.get("sparkline"), Some("true" | "1")),
+    })
+}
+
+/// Metrics and granularity for a time series.
+pub fn series_options(params: &Params, q: &Query) -> ApiResult<(Vec<Metric>, Granularity)> {
+    let metrics: Vec<Metric> = params
+        .get("metric")
+        .unwrap_or("visitors,pageviews")
+        .split(',')
+        .map(|m| m.trim().parse())
+        .collect::<Result<_, _>>()?;
+    let g: Granularity = match params.get("granularity") {
+        Some(g) => g.parse()?,
+        None => period::default_granularity(&q.range),
+    };
+    Ok((metrics, g))
+}
+
 impl From<period::PeriodError> for ApiError {
     fn from(e: period::PeriodError) -> Self {
         ApiError::bad_request(e.0)
@@ -271,16 +302,7 @@ async fn timeseries(
     let site = code.clone();
     Ok(Json(
         with_query(&s, p, code, raw, move |conn, sref, q, info, params| {
-            let metrics: Vec<Metric> = params
-                .get("metric")
-                .unwrap_or("visitors,pageviews")
-                .split(',')
-                .map(|m| m.trim().parse())
-                .collect::<Result<_, _>>()?;
-            let g: Granularity = match params.get("granularity") {
-                Some(g) => g.parse()?,
-                None => period::default_granularity(&q.range),
-            };
+            let (metrics, g) = series_options(params, &q)?;
             Ok(SeriesResponse {
                 site,
                 filters: q.filters.iter().map(|f| f.to_string()).collect(),
@@ -316,15 +338,7 @@ async fn breakdown(
     let site = code.clone();
     Ok(Json(
         with_query(&s, p, code, raw, move |conn, sref, q, info, params| {
-            let opts = BreakdownOptions {
-                limit: params.usize("limit")?.unwrap_or(10),
-                offset: params.usize("offset")?.unwrap_or(0),
-                search: params.get("search").map(String::from),
-                sort: match params.get("sort") {
-                    Some(v) => v.parse::<Sort>()?,
-                    None => Sort::Visitors,
-                },
-            };
+            let opts = breakdown_options(params)?;
             Ok(BreakdownResponse {
                 site,
                 filters: q.filters.iter().map(|f| f.to_string()).collect(),
