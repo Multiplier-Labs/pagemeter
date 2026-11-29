@@ -20,4 +20,5 @@ pub mod normalize;
 pub mod record;
 pub mod server;
 pub mod sites;
+pub mod stats;
 pub mod ua;
