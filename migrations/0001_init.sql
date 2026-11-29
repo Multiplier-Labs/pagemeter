@@ -1,0 +1,164 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+--
+-- Initial schema. Hits are stored one row per page view or event; repeated
+-- strings live in small dictionary tables so a hit row stays compact (§7.3).
+-- Empty strings, not NULLs, mark "unknown" in dictionary keys so that UNIQUE
+-- constraints deduplicate them.
+
+CREATE TABLE meta (
+    key   TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
+-- Bumped by triggers whenever site configuration changes, so a running
+-- server notices edits made by the CLI.
+INSERT INTO meta (key, value) VALUES ('config_version', 1);
+
+CREATE TABLE sites (
+    id                 INTEGER PRIMARY KEY,
+    code               TEXT    NOT NULL UNIQUE,
+    name               TEXT    NOT NULL,
+    timezone           TEXT    NOT NULL,
+    enabled            INTEGER NOT NULL DEFAULT 1,
+    include_subdomains INTEGER NOT NULL DEFAULT 0,
+    allow_local        INTEGER NOT NULL DEFAULT 0,
+    honour_gpc         INTEGER NOT NULL DEFAULT 0,
+    strip_all_query    INTEGER NOT NULL DEFAULT 0,
+    -- Newline-separated lists.
+    strip_params       TEXT    NOT NULL DEFAULT '',
+    excluded_paths     TEXT    NOT NULL DEFAULT '',
+    -- NULL keeps data forever.
+    retention_months   INTEGER,
+    created_at         INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE site_domains (
+    site_id INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+    domain  TEXT    NOT NULL,
+    PRIMARY KEY (site_id, domain)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE site_ignored_ips (
+    site_id INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+    cidr    TEXT    NOT NULL,
+    PRIMARY KEY (site_id, cidr)
+) STRICT, WITHOUT ROWID;
+
+CREATE TRIGGER sites_ins AFTER INSERT ON sites BEGIN
+    UPDATE meta SET value = value + 1 WHERE key = 'config_version';
+END;
+CREATE TRIGGER sites_upd AFTER UPDATE ON sites BEGIN
+    UPDATE meta SET value = value + 1 WHERE key = 'config_version';
+END;
+CREATE TRIGGER sites_del AFTER DELETE ON sites BEGIN
+    UPDATE meta SET value = value + 1 WHERE key = 'config_version';
+END;
+CREATE TRIGGER site_domains_ins AFTER INSERT ON site_domains BEGIN
+    UPDATE meta SET value = value + 1 WHERE key = 'config_version';
+END;
+CREATE TRIGGER site_domains_del AFTER DELETE ON site_domains BEGIN
+    UPDATE meta SET value = value + 1 WHERE key = 'config_version';
+END;
+CREATE TRIGGER site_ignored_ips_ins AFTER INSERT ON site_ignored_ips BEGIN
+    UPDATE meta SET value = value + 1 WHERE key = 'config_version';
+END;
+CREATE TRIGGER site_ignored_ips_del AFTER DELETE ON site_ignored_ips BEGIN
+    UPDATE meta SET value = value + 1 WHERE key = 'config_version';
+END;
+
+-- Dictionaries -------------------------------------------------------------
+
+CREATE TABLE paths (
+    id      INTEGER PRIMARY KEY,
+    site_id INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+    path    TEXT    NOT NULL,
+    -- The page title as last seen for this path (§6).
+    title   TEXT    NOT NULL DEFAULT '',
+    UNIQUE (site_id, path)
+) STRICT;
+
+CREATE TABLE event_names (
+    id      INTEGER PRIMARY KEY,
+    site_id INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+    name    TEXT    NOT NULL,
+    UNIQUE (site_id, name)
+) STRICT;
+
+CREATE TABLE sources (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+) STRICT;
+
+CREATE TABLE referrers (
+    id  INTEGER PRIMARY KEY,
+    url TEXT NOT NULL UNIQUE
+) STRICT;
+
+CREATE TABLE campaigns (
+    id       INTEGER PRIMARY KEY,
+    source   TEXT NOT NULL,
+    medium   TEXT NOT NULL,
+    campaign TEXT NOT NULL,
+    content  TEXT NOT NULL,
+    term     TEXT NOT NULL,
+    UNIQUE (source, medium, campaign, content, term)
+) STRICT;
+
+CREATE TABLE browsers (
+    id      INTEGER PRIMARY KEY,
+    name    TEXT NOT NULL,
+    version TEXT NOT NULL,
+    UNIQUE (name, version)
+) STRICT;
+
+CREATE TABLE systems (
+    id      INTEGER PRIMARY KEY,
+    name    TEXT NOT NULL,
+    version TEXT NOT NULL,
+    UNIQUE (name, version)
+) STRICT;
+
+CREATE TABLE locations (
+    id      INTEGER PRIMARY KEY,
+    -- ISO 3166-1 alpha-2, '' if unknown.
+    country TEXT NOT NULL,
+    -- ISO 3166-2 subdivision such as 'EE-37', '' if unknown.
+    region  TEXT NOT NULL,
+    UNIQUE (country, region)
+) STRICT;
+
+-- Hits ---------------------------------------------------------------------
+
+CREATE TABLE hits (
+    id          INTEGER PRIMARY KEY,
+    site_id     INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+    -- Unix seconds, UTC.
+    ts          INTEGER NOT NULL,
+    -- 0 = page view, 1 = event.
+    kind        INTEGER NOT NULL,
+    -- The page (for events, the page the event happened on).
+    path_id     INTEGER NOT NULL REFERENCES paths (id),
+    event_id    INTEGER REFERENCES event_names (id),
+    -- The id of the visit's first hit.
+    visit_id    INTEGER NOT NULL,
+    -- Bit 0 (1): this hit starts its visit.
+    -- Bit 1 (2): the visit is the visitor's first of the (UTC, salt) day;
+    --            set on every hit of that visit.
+    flags       INTEGER NOT NULL,
+    -- classify::Channel discriminant; channel and source are the visit's.
+    channel     INTEGER NOT NULL,
+    source_id   INTEGER NOT NULL REFERENCES sources (id),
+    referrer_id INTEGER REFERENCES referrers (id),
+    campaign_id INTEGER REFERENCES campaigns (id),
+    browser_id  INTEGER NOT NULL REFERENCES browsers (id),
+    system_id   INTEGER NOT NULL REFERENCES systems (id),
+    -- model::Device discriminant.
+    device      INTEGER NOT NULL,
+    -- Viewport width rounded down to a multiple of 50 px; NULL if not sent.
+    width       INTEGER,
+    location_id INTEGER NOT NULL REFERENCES locations (id),
+    -- ISO 639-1, NULL if unknown.
+    language    TEXT
+) STRICT;
+
+CREATE INDEX hits_site_ts ON hits (site_id, ts);
