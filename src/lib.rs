@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bench;
+pub mod bench_query;
 pub mod bots;
 pub mod classify;
 pub mod cli;

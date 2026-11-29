@@ -32,9 +32,25 @@ pub struct BenchArgs {
     /// Tokio worker threads for the server.
     #[arg(long, default_value_t = 1)]
     pub server_threads: usize,
-    /// Exit with an error if a §7.3 ingestion target is missed.
+    /// Exit with an error if a §7.3 target is missed.
     #[arg(long)]
     pub check: bool,
+    /// Which benchmarks to run.
+    #[arg(long, value_enum, default_value = "all")]
+    pub only: Only,
+    /// Hits in the synthetic year of data for the query benchmark.
+    #[arg(long, default_value_t = 10_000_000)]
+    pub query_hits: u64,
+    /// Keep (or reuse) the query benchmark database at this path.
+    #[arg(long)]
+    pub query_db: Option<std::path::PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Only {
+    All,
+    Ingest,
+    Query,
 }
 
 /// Ingestion targets from §7.3.
@@ -44,24 +60,27 @@ const TARGET_BYTES_PER_HIT: f64 = 120.0;
 
 /// SplitMix64: small, fast and deterministic.
 #[derive(Debug, Clone)]
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn new(seed: u64) -> Rng {
+        Rng(seed)
+    }
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     }
-    fn below(&mut self, n: u64) -> u64 {
+    pub(crate) fn below(&mut self, n: u64) -> u64 {
         self.next() % n.max(1)
     }
-    fn chance(&mut self, percent: u64) -> bool {
+    pub(crate) fn chance(&mut self, percent: u64) -> bool {
         self.below(100) < percent
     }
     /// Roughly Zipf-distributed index in `0..n`: popular pages dominate.
-    fn zipf(&mut self, n: u64) -> u64 {
+    pub(crate) fn zipf(&mut self, n: u64) -> u64 {
         let u = (self.next() >> 11) as f64 / (1u64 << 53) as f64;
         ((n as f64).powf(u) - 1.0).floor() as u64 % n.max(1)
     }
@@ -327,6 +346,23 @@ fn ms(d: Duration) -> f64 {
 }
 
 pub fn run(args: BenchArgs) -> Result<(), BoxError> {
+    let mut failures = Vec::new();
+    if args.only != Only::Query {
+        failures.extend(run_ingest(&args)?);
+    }
+    if args.only != Only::Ingest {
+        failures.extend(crate::bench_query::run(&args)?);
+    }
+    if failures.is_empty() {
+        println!("all targets met");
+        Ok(())
+    } else {
+        println!("targets MISSED: {}", failures.join("; "));
+        if args.check { Err("benchmark targets missed".into()) } else { Ok(()) }
+    }
+}
+
+fn run_ingest(args: &BenchArgs) -> Result<Vec<String>, BoxError> {
     let dir = tempfile::Builder::new()
         .prefix("pagemeter-bench")
         .tempdir()?;
@@ -465,18 +501,9 @@ pub fn run(args: BenchArgs) -> Result<(), BoxError> {
         failures.push(format!("{per_hit:.1} bytes/hit > {TARGET_BYTES_PER_HIT}"));
     }
     if failures.is_empty() {
-        println!(
-            "targets: met (≥ {TARGET_RATE} hits/s, p99 < {TARGET_P99_MS} ms, ≤ {TARGET_BYTES_PER_HIT} bytes/hit)"
-        );
-        Ok(())
-    } else {
-        println!("targets: MISSED: {}", failures.join("; "));
-        if args.check {
-            Err("benchmark targets missed".into())
-        } else {
-            Ok(())
-        }
+        println!("ingestion targets: met (≥ {TARGET_RATE} hits/s, p99 < {TARGET_P99_MS} ms, ≤ {TARGET_BYTES_PER_HIT} bytes/hit)");
     }
+    Ok(failures)
 }
 
 #[cfg(test)]
