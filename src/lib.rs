@@ -21,6 +21,7 @@ pub mod export;
 pub mod geo;
 pub mod ingest;
 pub mod mail;
+pub mod mcp;
 pub mod metrics;
 pub mod model;
 pub mod normalize;

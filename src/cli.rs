@@ -83,6 +83,8 @@ pub enum Command {
     },
     /// Measure ingestion throughput and latency on synthetic data.
     Bench(crate::bench::BenchArgs),
+    /// Run the MCP server over stdio, reading the database read-only.
+    Mcp,
     /// Print the version.
     Version,
 }
@@ -327,14 +329,23 @@ fn clean_list(v: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-fn init_logging(format: LogFormat) {
+/// Set up logging. `stderr_only` keeps stdout clean for protocols that use
+/// it (`pagemeter mcp`).
+fn init_logging(format: LogFormat, stderr_only: bool) {
     use tracing_subscriber::EnvFilter;
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
-    let filter =
-        EnvFilter::try_from_env("PAGEMETER_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter = EnvFilter::try_from_env("PAGEMETER_LOG")
+        .unwrap_or_else(|_| EnvFilter::new("info,rmcp=warn"));
     let registry = tracing_subscriber::registry().with(filter);
     match format {
+        LogFormat::Logfmt if stderr_only => registry
+            .with(
+                tracing_logfmt::builder()
+                    .layer()
+                    .with_writer(std::io::stderr),
+            )
+            .init(),
         LogFormat::Logfmt => registry.with(tracing_logfmt::layer()).init(),
         LogFormat::Json => registry
             .with(
@@ -348,7 +359,7 @@ fn init_logging(format: LogFormat) {
 
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
-    init_logging(cli.log_format);
+    init_logging(cli.log_format, matches!(cli.command, Command::Mcp));
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -360,6 +371,25 @@ pub fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<(), crate::server::BoxError> {
     match cli.command {
+        Command::Mcp => {
+            use rmcp::ServiceExt;
+            let db = cli.db.clone();
+            if !db.exists() {
+                return Err(format!("no database at {}", db.display()).into());
+            }
+            // Check the schema up front, with a clear error.
+            crate::db::open_read_only(&db)?;
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?
+                .block_on(async move {
+                    let service = crate::mcp::PagemeterMcp::stdio(db)
+                        .serve(rmcp::transport::stdio())
+                        .await?;
+                    service.waiting().await?;
+                    Ok::<(), crate::server::BoxError>(())
+                })
+        }
         Command::Version => {
             println!("pagemeter {}", env!("CARGO_PKG_VERSION"));
             Ok(())

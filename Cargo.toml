@@ -24,6 +24,7 @@ lettre = { version = "0.11.24", default-features = false, features = ["smtp-tran
 maxminddb = "0.33"
 percent-encoding = "2"
 reqwest = { version = "0.13", default-features = false }
+rmcp = { version = "3.12", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
 rpassword = "7.5.5"
 rusqlite = { version = "0.43", features = ["bundled", "backup", "array"] }
 serde = { version = "1", features = ["derive"] }
@@ -33,6 +34,7 @@ sha2 = "0.11.2"
 subtle = "2.6.1"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+tokio-util = "0.7"
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 tracing = "0.1"
 tracing-logfmt = "0.3"
@@ -43,6 +45,7 @@ utoipa-axum = "0.2"
 
 [dev-dependencies]
 flate2 = "1"
+rmcp = { version = "3.12", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 
 [profile.release]
 lto = "thin"

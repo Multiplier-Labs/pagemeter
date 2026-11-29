@@ -119,6 +119,7 @@ async fn observe(State(state): State<AppState>, req: Request, next: Next) -> Res
         "/healthz" => "/healthz",
         "/readyz" => "/readyz",
         p if p.starts_with("/api/v1/") => "/api/v1",
+        p if p == "/mcp" || p.starts_with("/mcp/") => "/mcp",
         _ => "other",
     };
     let started = Instant::now();
@@ -397,6 +398,8 @@ pub struct Running {
     tasks: Vec<tokio::task::JoinHandle<()>>,
     writer: WriterHandle,
     stop_flag: Arc<AtomicBool>,
+    /// Ends open MCP streams so shutdown isn't held up by them.
+    mcp_shutdown: tokio_util::sync::CancellationToken,
 }
 
 impl std::fmt::Debug for Running {
@@ -413,6 +416,7 @@ impl Running {
     pub async fn stop(self) -> bool {
         let _ = self.shutdown.send(true);
         self.stop_flag.store(true, Ordering::Relaxed);
+        self.mcp_shutdown.cancel();
         for t in self.tasks {
             let _ = t.await;
         }
@@ -529,7 +533,19 @@ pub async fn start(cfg: ServeConfig) -> Result<Running, BoxError> {
             _ => None,
         },
     };
+    // The MCP server (§11.2) at /mcp: Bearer token with the read scope.
+    let mcp_shutdown = tokio_util::sync::CancellationToken::new();
+    let mcp = Router::new()
+        .nest_service(
+            "/mcp",
+            crate::mcp::http_service(api_state.pool.clone(), mcp_shutdown.clone()),
+        )
+        .layer(middleware::from_fn_with_state(
+            api_state.clone(),
+            crate::mcp::authenticate,
+        ));
     let (api, _) = crate::api::routes(api_state);
+    let api = api.merge(mcp);
     let app = router(state, api).into_make_service_with_connect_info::<SocketAddr>();
     let listener = tokio::net::TcpListener::bind(cfg.listen).await?;
     let addr = listener.local_addr()?;
@@ -585,6 +601,7 @@ pub async fn start(cfg: ServeConfig) -> Result<Running, BoxError> {
         tasks,
         writer,
         stop_flag,
+        mcp_shutdown,
     })
 }
 
