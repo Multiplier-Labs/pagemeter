@@ -37,3 +37,17 @@ All notable changes to this project are documented here. The format follows
   dashboard's widget queries against the §7.3 targets.
 - Golden tests: a hand-computed event log checked against both raw rows and
   compacted segments.
+- M3: accounts per §9.2/§10: setup token (logged and in a 0600 file),
+  owner/admin/viewer roles with per-site access, Argon2id passwords checked
+  against the 10,000 most common, 30-day sliding sessions with CSRF and
+  same-origin checks, TOTP with single-use codes, recovery codes and
+  "trust this browser", sign-in and 2FA rate limits and lockout, one-time
+  invitation and password links (optionally emailed over SMTP).
+- REST API `/api/v1` with RFC 9457 problem details and an OpenAPI 3.1
+  document generated from the handlers: sites, statistics, account, users,
+  invitations, API tokens (read/count/admin scopes, site restrictions,
+  expiry) and server-side counting (`POST /api/v1/events`, up to 48 h back).
+- CLI: `user add|invite|list|password|reset-2fa|delete`,
+  `token create|list|revoke`.
+- Security headers: CSP with `frame-ancestors 'none'`, nosniff,
+  `Referrer-Policy: same-origin`.
