@@ -1626,6 +1626,30 @@ async fn api_tokens() {
     srv.bearer(&exp_secret, get.clone(), "/api/v1/sites", None)
         .await
         .expect(200);
+    // An expiring admin token can't mint a token that outlives it.
+    let exp_admin = owner
+        .post("/api/v1/tokens", json!({"name": "soon-admin", "scopes": ["admin", "read"], "all_sites": true, "expires_at": now() + 3600}))
+        .await
+        .expect(201);
+    let exp_admin = exp_admin.body["token"].as_str().unwrap().to_string();
+    for expires_at in [Value::Null, json!(now() + 7200)] {
+        srv.bearer(
+            &exp_admin,
+            reqwest::Method::POST,
+            "/api/v1/tokens",
+            Some(json!({"name": "forever", "scopes": ["read"], "all_sites": true, "expires_at": expires_at})),
+        )
+        .await
+        .problem(422);
+    }
+    srv.bearer(
+        &exp_admin,
+        reqwest::Method::POST,
+        "/api/v1/tokens",
+        Some(json!({"name": "shorter", "scopes": ["read"], "all_sites": true, "expires_at": now() + 600})),
+    )
+    .await
+    .expect(201);
     srv.conn()
         .execute(
             "UPDATE api_tokens SET expires_at = ? WHERE id = ?",

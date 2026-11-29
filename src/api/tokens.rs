@@ -128,6 +128,17 @@ async fn create_token(
             if !within {
                 return Err(ApiError::forbidden());
             }
+            // A token can't outlive the expiring token that made it.
+            if let Principal::Token { token, .. } = &p
+                && let Some(limit) = token.expires_at
+                && req.expires_at.is_none_or(|e| e > limit)
+            {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "validation",
+                    "a token made with an expiring token must expire no later than it",
+                ));
+            }
             let user_id = match &p {
                 Principal::User { user, .. } => Some(user.id),
                 Principal::Token { token, .. } => token.user_id,
