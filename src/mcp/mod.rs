@@ -185,7 +185,9 @@ impl ServerHandler for PagemeterMcp {
         let name = request.name.to_string();
         let pool = self.inner.pool.clone();
         let outcome = pool
-            .run(move |conn| Ok(tools::call(conn, principal.as_ref(), &name, &args)))
+            .query(crate::api::QUERY_DEADLINE, move |conn| {
+                Ok(tools::call(conn, principal.as_ref(), &name, &args))
+            })
             .await;
         let output = match outcome {
             Ok(Ok(o)) => o,

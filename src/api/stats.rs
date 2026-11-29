@@ -238,7 +238,7 @@ where
 {
     let params = Params::parse(raw);
     s.pool
-        .run(move |conn| {
+        .query(super::QUERY_DEADLINE, move |conn| {
             let site = readable_site(conn, &p, &code)?;
             if !p.can_read(site.id) {
                 return Err(ApiError::forbidden());
@@ -412,7 +412,7 @@ async fn realtime(
     let feed = params.usize("feed")?.unwrap_or(50).min(50);
     let rt = s
         .pool
-        .run(move |conn| {
+        .query(super::QUERY_DEADLINE, move |conn| {
             let site = readable_site(conn, &p, &code)?;
             if !p.can_read(site.id) {
                 return Err(ApiError::forbidden());

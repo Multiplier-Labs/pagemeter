@@ -15,6 +15,10 @@
 
 set -eu
 
+# Everything runs from main, called on the last line, so a download cut off
+# part-way runs nothing.
+main() {
+
 REPO="Multiplier-Labs/pagemeter"
 VERSION=""
 BIN_DIR="/usr/local/bin"
@@ -55,12 +59,20 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-# Values that end up in a systemd unit must not break out of their line.
+# Values that end up in a systemd unit must not break out of their line
+# (and `%` would be read as a systemd specifier).
 for v in "$URL" "$LISTEN"; do
 	case "$v" in
-	*[!][A-Za-z0-9._:/@%+=~-]*) die "unexpected characters in: $v" ;;
+	*[!][A-Za-z0-9._:/@+=~-]*) die "unexpected characters in: $v" ;;
 	esac
 done
+case "$BIN_DIR" in
+/*) ;;
+*) die "--bin-dir must be an absolute path" ;;
+esac
+case "$BIN_DIR" in
+*[!A-Za-z0-9._/+-]*) die "unexpected characters in --bin-dir: $BIN_DIR" ;;
+esac
 if [ -n "$URL" ] || [ -n "$LISTEN" ]; then
 	[ "$SYSTEMD" = 1 ] || die "--url and --listen go with --systemd"
 fi
@@ -165,9 +177,14 @@ fi
 fresh=0
 if [ ! -f "$UNIT" ]; then
 	fresh=1
-	fetch "https://raw.githubusercontent.com/$REPO/v$VERSION/deploy/systemd/pagemeter.service" "$TMP/pagemeter.service" ||
-		die "couldn't download the systemd unit"
-	grep -q '^ExecStart=' "$TMP/pagemeter.service" || die "the downloaded unit looks wrong"
+	if [ -f "$TMP/$NAME/pagemeter.service" ]; then
+		# From the checksummed archive (newer releases ship it there).
+		cp "$TMP/$NAME/pagemeter.service" "$TMP/pagemeter.service"
+	else
+		fetch "https://raw.githubusercontent.com/$REPO/v$VERSION/deploy/systemd/pagemeter.service" "$TMP/pagemeter.service" ||
+			die "couldn't download the systemd unit"
+	fi
+	grep -q '^ExecStart=' "$TMP/pagemeter.service" || die "the systemd unit looks wrong"
 	if [ "$BIN_DIR" != /usr/local/bin ]; then
 		sed "s|^ExecStart=/usr/local/bin/pagemeter|ExecStart=$BIN_DIR/pagemeter|" "$TMP/pagemeter.service" >"$TMP/unit.tmp"
 		mv "$TMP/unit.tmp" "$TMP/pagemeter.service"
@@ -211,3 +228,7 @@ Pagemeter is running on $listen. Next:
 EOF
 	[ -n "$URL" ] || say "tip: set the public URL (for links in emails) with --url, or PAGEMETER_URL in a drop-in"
 fi
+
+}
+
+main "$@"

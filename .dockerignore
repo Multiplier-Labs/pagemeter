@@ -5,3 +5,5 @@ target
 *.db
 *.db-*
 deploy
+*.setup-token
+*.bak

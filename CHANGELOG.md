@@ -23,6 +23,69 @@ All notable changes to this project are documented here. The format follows
   visitors (e.g. "/pricing · 250 → 50 · −200"), including ones that dropped
   to zero, with new ones marked.
 
+### Fixed
+
+- Sign-in attempts with an over-long email address or password are refused
+  before they reach the rate limiter, and expired rate-limit windows are
+  pruned on a timer, so the limiter's memory stays bounded.
+- With the in-memory visitor table full, every new visitor's hit rescanned
+  the whole table and was then recorded without visit state, slowing
+  ingestion and inflating visits for every site. The table is now pruned at
+  most every 10 seconds, and under pressure forgets single-action visitors
+  last seen over two minutes ago.
+- Compaction takes the write lock before reading, so a busy day no longer
+  fails it with "database is locked"; a day that fails no longer stops the
+  other days from being compacted.
+- A segment whose stored row count doesn't fit its data is reported as
+  corrupt instead of sizing an allocation.
+- Invitation and password links were wrong under `--base-path`: the
+  dashboard showed the base path twice and the CLI left it out. Email links
+  now include it once whether or not `PAGEMETER_URL` contains it.
+- A corrected import file after a failed import re-imported the rows the
+  failed run had committed. Files are now checked in full before anything
+  is written. Imported rows get live traffic's limits on timestamps and
+  text.
+- Two simultaneous uses of one invitation or password link could both
+  succeed.
+- `GET /api/v1/tokens` (and `pagemeter token list`) listed every token twice
+  for owners. An admin token limited to some sites could list and revoke
+  its creator's tokens for other sites; it now manages only tokens limited
+  to its own sites.
+- `pagemeter backup` to a path holding a dangling symlink followed it and
+  created a world-readable copy; the destination must now be a new file.
+- A setup-token file that wasn't private to the database's owner was
+  trusted; it's now replaced.
+- `pagemeter serve --help` no longer prints the value of
+  `PAGEMETER_SMTP_URL`.
+- MCP tools no longer return database error text to clients.
+- Dashboard: switching period or site before the page had loaded could
+  leave a stale page that ignored later clicks; after the first hit on a new
+  site, Settings › Sites failed with "Invalid time value"; CSV downloads
+  from public dashboards were missing rows; recovery codes could be lost if
+  refreshing the account failed right after they were made; the online
+  counter kept polling after sign-out; comparison captions read "vs previous
+  last 28 days".
+- Tracker: the local-address check matched public hosts such as `10.com`;
+  markup named `currentScript` could redirect hits; the opt-out
+  confirmation appeared even when storage was blocked; `pageview(null)` and
+  `track(name, null)` threw.
+
+### Changed
+
+- Plain or downgradable SMTP (`smtp://` without `?tls=required`) is refused
+  except to a local server.
+- Statistics queries stop after 60 seconds (10 on public dashboards), and
+  when the client goes away, with `503`. `contains` filter values are
+  limited to 200 bytes, and repeated filters to 100 values combined.
+- Stored paths and referrer URLs are limited to 4,096 bytes after
+  normalisation (longer paths are dropped; longer referrers keep their
+  origin).
+- Releases: workflow actions are pinned to commits and build tools to
+  versions, a release must be tagged on `main` with the version in
+  `Cargo.toml`, and the systemd unit ships inside the checksummed archive.
+  The install script runs only once fully downloaded, checks `--bin-dir`,
+  and refuses `%` in values written to the unit.
+
 ## [0.2.3] - 2026-11-29
 
 ### Added

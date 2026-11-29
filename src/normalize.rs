@@ -86,6 +86,12 @@ pub struct Referrer {
     pub android_app: bool,
 }
 
+/// Longest stored page path and referrer URL, in bytes. Input limits count
+/// characters before percent-encoding, which can grow them up to 12-fold;
+/// these bound what a single hit adds to the dictionaries.
+pub const MAX_STORED_PATH: usize = 4096;
+pub const MAX_STORED_REFERRER: usize = 4096;
+
 /// Maximum length, in characters, of one campaign value.
 const CAMPAIGN_VALUE_MAX: usize = 200;
 
@@ -357,6 +363,9 @@ pub fn normalize_page_url(input: &str, policy: &QueryPolicy) -> Option<PageUrl> 
     } else {
         format!("{pathname}?{query}")
     };
+    if path.len() > MAX_STORED_PATH {
+        return None;
+    }
     Some(PageUrl {
         host,
         pathname,
@@ -410,7 +419,14 @@ pub fn normalize_referrer(input: &str) -> Option<Referrer> {
         return None;
     }
     let path = canonical_encode(url.path(), Component::Path);
-    let path = trim_trailing_slashes(&path);
+    let mut path = trim_trailing_slashes(&path);
+    if host.len() + path.len() + 8 > MAX_STORED_REFERRER {
+        // The host is what attribution needs.
+        path = "";
+    }
+    if host.len() + 8 > MAX_STORED_REFERRER {
+        return None;
+    }
     Some(Referrer {
         url: format!("{}://{host}{path}", url.scheme()),
         host,
@@ -432,6 +448,23 @@ pub fn normalize_event_name(input: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_lengths_are_bounded_after_encoding() {
+        // 2,000 four-byte characters encode to about 24 KB.
+        let wide = "\u{1F600}".repeat(2000);
+        assert!(normalize_page_url(&format!("/{wide}"), &QueryPolicy::default()).is_none());
+        assert!(
+            normalize_page_url(
+                &format!("/{}", "\u{e9}".repeat(300)),
+                &QueryPolicy::default()
+            )
+            .is_some()
+        );
+        let r = normalize_referrer(&format!("https://search.example/{wide}")).unwrap();
+        assert_eq!(r.url, "https://search.example");
+        assert_eq!(r.host, "search.example");
+    }
 
     fn page(input: &str) -> PageUrl {
         normalize_page_url(input, &QueryPolicy::default()).expect(input)

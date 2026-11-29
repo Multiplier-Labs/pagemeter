@@ -246,13 +246,26 @@ fn err(e: crate::api::ApiError) -> String {
     super::api_error_text(e)
 }
 
+/// Client-facing messages for engine errors: validation messages as they
+/// are; database errors logged, not shown to the (remote) client.
 fn stats_err(e: stats::StatsError) -> String {
-    e.to_string()
+    match e {
+        stats::StatsError::Invalid(m) => m,
+        stats::StatsError::Db(e) => db_err(e),
+    }
+}
+
+fn db_err(e: rusqlite::Error) -> String {
+    if crate::api::interrupted(&e) {
+        return "the query took too long; try a shorter period or fewer filters".into();
+    }
+    tracing::error!(error = %e, "MCP tool failed");
+    "something went wrong".into()
 }
 
 /// Sites the caller can read (`None`: the whole instance).
 fn readable(conn: &Connection, p: Option<&Principal>) -> Result<Vec<Site>, String> {
-    let all = sites::load_all(conn).map_err(|e| e.to_string())?;
+    let all = sites::load_all(conn).map_err(db_err)?;
     Ok(all
         .into_iter()
         .filter(|s| p.is_none_or(|p| p.can_read(s.id)))

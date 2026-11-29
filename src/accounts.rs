@@ -105,9 +105,12 @@ pub fn now() -> i64 {
     jiff::Timestamp::now().as_second()
 }
 
+/// Longest email address accepted (RFC 5321 path limit).
+pub const MAX_EMAIL_LEN: usize = 254;
+
 pub fn valid_email(email: &str) -> bool {
     let e = email.trim();
-    e.len() <= 254
+    e.len() <= MAX_EMAIL_LEN
         && !e.chars().any(char::is_whitespace)
         && matches!(e.split_once('@'), Some((l, d)) if !l.is_empty() && d.contains('.') && !d.starts_with('.') && !d.ends_with('.') && !d.contains('@'))
 }
@@ -842,8 +845,17 @@ pub fn accept_invite(
     password_plain: &str,
     at: i64,
 ) -> Result<i64> {
-    let invite = invite_for_token(conn, secret, at)?.ok_or(AccountError::Rejected)?;
     let tx = begin(conn)?;
+    let invite = invite_for_token(&tx, secret, at)?.ok_or(AccountError::Rejected)?;
+    // Claim the link first, conditionally, so two requests racing with the
+    // same link can't both use it.
+    let claimed = tx.execute(
+        "UPDATE invites SET used_at = ? WHERE id = ? AND used_at IS NULL",
+        params![at, invite.id],
+    )?;
+    if claimed != 1 {
+        return Err(AccountError::Rejected);
+    }
     let user_id = match invite.user_id {
         Some(uid) => {
             set_password(&tx, uid, password_plain, None)?;
@@ -864,10 +876,6 @@ pub fn accept_invite(
             &invite.sites,
         )?,
     };
-    tx.execute(
-        "UPDATE invites SET used_at = ? WHERE id = ?",
-        params![at, invite.id],
-    )?;
     tx.commit()?;
     Ok(user_id)
 }
@@ -1101,24 +1109,14 @@ pub fn authenticate_token(conn: &Connection, secret: &str, at: i64) -> Result<Op
     Ok(Some(t))
 }
 
+/// A user's tokens, or with `None` the instance tokens (made with the CLI,
+/// bound to no user).
 pub fn list_tokens(conn: &Connection, user_id: Option<i64>) -> Result<Vec<ApiToken>> {
-    let (sql, uid) = match user_id {
-        Some(u) => (
-            format!(
-                "SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC"
-            ),
-            Some(u),
-        ),
-        None => (
-            format!(
-                "SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE ?1 IS NULL ORDER BY created_at DESC"
-            ),
-            None,
-        ),
-    };
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE user_id IS ?1 ORDER BY created_at DESC"
+    ))?;
     let rows = stmt
-        .query_map([uid], |r| token_from_row(conn, r))?
+        .query_map([user_id], |r| token_from_row(conn, r))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
@@ -1251,14 +1249,18 @@ pub fn ensure_setup_token(conn: &Connection, db: &Path) -> Result<Option<String>
         return Ok(None);
     }
     let path = setup_token_path(db);
-    if let Ok(t) = std::fs::read_to_string(&path)
+    if private_file_of(&path, db)
+        && let Ok(t) = std::fs::read_to_string(&path)
         && !t.trim().is_empty()
     {
         return Ok(Some(t.trim().to_string()));
     }
+    // Anything else there (someone else's file, readable by others, a
+    // symlink) is replaced, never trusted.
+    let _ = std::fs::remove_file(&path);
     let t = token::random_token();
     let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -1272,6 +1274,28 @@ pub fn ensure_setup_token(conn: &Connection, db: &Path) -> Result<Option<String>
     Ok(Some(t))
 }
 
+/// Whether `path` is a regular file (not a symlink) with no group or other
+/// permissions, owned by the database file's owner.
+fn private_file_of(path: &Path, db: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let owner_ok = std::fs::metadata(db).is_ok_and(|d| d.uid() == meta.uid());
+        if meta.permissions().mode() & 0o077 != 0 || !owner_ok {
+            return false;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = db;
+    true
+}
+
 /// Claim the instance: check the setup token, create the owner and delete
 /// the token file.
 pub fn claim(
@@ -1282,7 +1306,12 @@ pub fn claim(
     name: &str,
     password_plain: &str,
 ) -> Result<i64> {
-    let expected = std::fs::read_to_string(setup_token_path(db)).unwrap_or_default();
+    let path = setup_token_path(db);
+    let expected = if private_file_of(&path, db) {
+        std::fs::read_to_string(&path).unwrap_or_default()
+    } else {
+        String::new()
+    };
     let expected = expected.trim();
     if expected.is_empty()
         || user_count(conn)? > 0

@@ -29,9 +29,24 @@ let livePoll = null;
  *  changes on the same page without re-rendering. */
 let current = { path: null, site: null, update: null };
 
-function adopt(handle, p) {
+/** Each route() call; a render that finishes after a newer one started is
+ *  stale (its page was replaced while it loaded). */
+let generation = 0;
+
+function cleanupOf(handle) {
+  return typeof handle === 'function' ? handle : (handle && handle.cleanup) || null;
+}
+
+/** Take over a finished render, or throw it away if a newer route() began
+ *  meanwhile (its timers and observers stopped, its update() never used). */
+function adopt(handle, p, gen) {
+  if (gen !== generation) {
+    const c = cleanupOf(handle);
+    if (c) { try { c(); } catch (e) { /* ignore */ } }
+    return;
+  }
   current = { path: p, site: ctx.site && ctx.site.code, update: handle && handle.update ? handle.update : null };
-  cleanup = typeof handle === 'function' ? handle : (handle && handle.cleanup) || null;
+  cleanup = cleanupOf(handle);
 }
 
 // Theme ------------------------------------------------------------------
@@ -66,6 +81,7 @@ export function themeButton() {
 
 async function signOut() {
   try { await api('/auth/logout', { method: 'POST' }); } catch (e) { /* already gone */ }
+  clearInterval(livePoll);
   ctx.me = null;
   setCsrf('');
   state.go('/login');
@@ -141,7 +157,13 @@ async function loadView(name) {
   return import(`./views/${name}.js`);
 }
 
+/** `decodeURIComponent` that gives up quietly on malformed escapes. */
+function decode(s) {
+  try { return decodeURIComponent(s); } catch (e) { return s; }
+}
+
 async function route() {
+  const gen = ++generation;
   const p = state.path();
   if (current.update && current.path === p && (ctx.me || p.startsWith('/share/'))) {
     pickSite();
@@ -155,29 +177,31 @@ async function route() {
   if (share) {
     clearInterval(livePoll);
     const v = await loadView('share');
-    adopt(await v.render(app, { slug: decodeURIComponent(share[1]), live: !!share[2], themeButton }), p);
+    adopt(await v.render(app, { slug: decode(share[1]), live: !!share[2], themeButton }), p, gen);
     return;
   }
 
   if (!ctx.me) {
+    clearInterval(livePoll);
     let status;
     try { status = await api('/auth/status'); } catch (e) { mount(app, h('p', { class: 'wrap', text: `Can't reach the server: ${e.message}` })); return; }
+    if (gen !== generation) return;
     const invite = p.match(/^\/invite\/([^/]+)$/);
     if (invite) {
       const v = await loadView('auth');
-      cleanup = await v.renderInvite(app, { token: decodeURIComponent(invite[1]), onSignedIn, themeButton });
+      adopt(await v.renderInvite(app, { token: decode(invite[1]), onSignedIn, themeButton }), p, gen);
       return;
     }
     if (status.setup_required) {
       if (p !== '/setup') { state.go('/setup', { replace: true }); return; }
       const v = await loadView('auth');
-      cleanup = await v.renderSetup(app, { onSignedIn, themeButton });
+      adopt(await v.renderSetup(app, { onSignedIn, themeButton }), p, gen);
       return;
     }
     if (!status.signed_in) {
       if (p !== '/login') { state.go(`/login?next=${encodeURIComponent(p + location.search)}`, { replace: true }); return; }
       const v = await loadView('auth');
-      cleanup = await v.renderLogin(app, { onSignedIn, secondFactor: status.second_factor_required, themeButton });
+      adopt(await v.renderLogin(app, { onSignedIn, secondFactor: status.second_factor_required, themeButton }), p, gen);
       return;
     }
     await onSignedIn(null, { navigate: false });
@@ -197,7 +221,17 @@ async function route() {
   const main = h('main', { id: 'main', class: 'wrap', tabindex: '-1' });
   mount(app, header(active), main);
   const v = await loadView(view);
-  adopt(await v.render(main, ctx), p);
+  adopt(await v.render(main, ctx), p, gen);
+}
+
+/** A `?next=` path that stays on this origin (else the overview). */
+function safeNext(next) {
+  if (!next || !next.startsWith('/')) return '/';
+  try {
+    return new URL(next, location.origin).origin === location.origin ? next : '/';
+  } catch (e) {
+    return '/';
+  }
 }
 
 /** After signing in (or on load with a session): load the user and sites. */
@@ -207,8 +241,7 @@ async function onSignedIn(me, { navigate = true } = {}) {
   ctx.sites = await api('/sites');
   try { ctx.instance = await api('/instance'); } catch (e) { ctx.instance = null; }
   if (navigate) {
-    const next = state.params().get('next');
-    state.go(next && next.startsWith('/') && !next.startsWith('//') ? next : '/', { replace: true });
+    state.go(safeNext(state.params().get('next')), { replace: true });
   } else {
     await route();
   }

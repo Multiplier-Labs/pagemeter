@@ -241,7 +241,9 @@ or `application/json`. The body is JSON:
   filtered hits, so bots learn nothing. It's `400` only for an unparseable
   body. CORS allows any origin; the endpoint sets no cookies.
 - Maximum body: 8 KB. Fields longer than these limits are truncated: URL
-  2,000 characters, title 300, referrer 2,000.
+  2,000 characters, title 300, referrer 2,000. After normalisation (which
+  percent-encodes), a stored path may be at most 4,096 bytes (longer: the
+  hit is dropped) and a referrer URL too (longer: only its origin is kept).
 - **No-JavaScript pixel**: `GET /api/pixel.gif?s=mysite&u=/path` returns a
   1×1 transparent GIF with `Cache-Control: no-store`.
 - **Domain check**: when the request has an `Origin` or a page URL host, it

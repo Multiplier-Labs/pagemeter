@@ -64,6 +64,16 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Create the database file with mode 0600 if it doesn't exist yet. SQLite
 /// gives the `-wal` and `-shm` files the same permissions as the main file.
 fn create_private_file(path: &Path) -> std::io::Result<()> {
+    match create_new_private_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Create a new, empty file with mode 0600; fails if anything (a dangling
+/// symlink included) is already at `path`.
+fn create_new_private_file(path: &Path) -> std::io::Result<()> {
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -71,11 +81,7 @@ fn create_private_file(path: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    match opts.open(path) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(e),
-    }
+    opts.open(path).map(|_| ())
 }
 
 /// Apply the connection settings every connection uses.
@@ -203,13 +209,19 @@ fn backup_path(path: &Path, version: u32) -> PathBuf {
 /// Copy the live database to `dest` with SQLite's online backup API. The
 /// destination is created with mode 0600 and must not exist yet.
 pub fn backup(conn: &Connection, dest: &Path) -> Result<()> {
-    if dest.exists() {
-        return Err(Error::Io(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            format!("{} already exists", dest.display()),
-        )));
-    }
-    create_private_file(dest)?;
+    // create_new refuses an existing file and a symlink (even a dangling
+    // one, which `exists()` doesn't see), so the copy is always a new
+    // private file.
+    create_new_private_file(dest).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            Error::Io(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("{} already exists", dest.display()),
+            ))
+        } else {
+            Error::Io(e)
+        }
+    })?;
     let mut out = Connection::open(dest)?;
     let backup = rusqlite::backup::Backup::new(conn, &mut out)?;
     backup.run_to_completion(1024, Duration::from_millis(5), None)?;

@@ -131,7 +131,7 @@ pub struct ServeArgs {
     pub public_url: Option<String>,
     /// SMTP server for invitation emails: smtps://user:pass@host:465 or
     /// smtp://user:pass@host:587?tls=required.
-    #[arg(long, env = "PAGEMETER_SMTP_URL", requires_all = ["smtp_from", "public_url"])]
+    #[arg(long, env = "PAGEMETER_SMTP_URL", hide_env_values = true, requires_all = ["smtp_from", "public_url"])]
     pub smtp_url: Option<String>,
     /// Sender of invitation emails, e.g. "Pagemeter <stats@example.com>".
     #[arg(long, env = "PAGEMETER_SMTP_FROM")]
@@ -623,10 +623,16 @@ fn read_password() -> Result<String, crate::server::BoxError> {
     Ok(a)
 }
 
+/// A one-time link as the server serves it: under `PAGEMETER_BASE_PATH`,
+/// if set (the URL may also include the base path itself).
 fn link(url: Option<&str>, token: &str) -> String {
-    let path = crate::api::users::link_path("", token);
+    let base = std::env::var("PAGEMETER_BASE_PATH")
+        .ok()
+        .and_then(|b| normalize_base_path(&b).ok())
+        .unwrap_or_default();
+    let path = crate::api::users::link_path(&base, token);
     match url {
-        Some(u) => format!("{}{path}", u.trim_end_matches('/')),
+        Some(u) => crate::api::users::link_url(u, &path),
         None => format!("<your Pagemeter URL>{path}"),
     }
 }

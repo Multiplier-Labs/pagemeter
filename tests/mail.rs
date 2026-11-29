@@ -74,6 +74,31 @@ async fn sends_invitation_and_password_links() {
         assert!(data.contains(subject), "{data}");
     }
     assert!(pagemeter::mail::Mailer::new("nope://x", "a@example.com", "https://x").is_err());
+    // Unencrypted (or strippable STARTTLS) mail is only for a local server.
+    for plain in [
+        "smtp://user:pw@smtp.example.com:587",
+        "smtp://user:pw@smtp.example.com:587?tls=opportunistic",
+        "smtp://user:pw@smtp.example.com:587?tls=none",
+        "smtp://203.0.113.5:25",
+        "smtp://127.0.0.1.example.com:25",
+    ] {
+        assert!(
+            pagemeter::mail::Mailer::new(plain, "a@example.com", "https://x").is_err(),
+            "{plain}"
+        );
+    }
+    for ok in [
+        "smtp://user:pw@smtp.example.com:587?tls=required",
+        "smtps://user:pw@smtp.example.com:465",
+        "smtp://localhost:25",
+        "smtp://127.0.0.1:25",
+        "smtp://[::1]:25",
+    ] {
+        assert!(
+            pagemeter::mail::Mailer::new(ok, "a@example.com", "https://x").is_ok(),
+            "{ok}"
+        );
+    }
     assert!(
         pagemeter::mail::Mailer::new("smtp://localhost", "not an address", "https://x").is_err()
     );

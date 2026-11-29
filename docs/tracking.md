@@ -77,7 +77,8 @@ Backends can send page views and events with a `count` token; see
 
 - A visitor who opens any tracked page with `#pagemeter-optout` is opted
   out in that browser (the script stores `pagemeter_optout` in
-  `localStorage` at their request) and sees a short confirmation.
+  `localStorage` at their request) and sees a short confirmation (or "not
+  saved" when the browser blocks storage for the site).
   `#pagemeter-optin` reverses it. Link to it from your privacy notice.
 - Per site, "Honour Global Privacy Control" drops hits from browsers that
   send GPC (off by default, since no personal data is processed).

@@ -23,6 +23,13 @@ header is optional on import.
 Each other line is one page view or event. Rows should be in timestamp
 order (exports are).
 
+The whole file is checked before anything is written, so a bad line (named
+with its number) leaves the site unchanged: fix it and run the import again.
+Timestamps must lie between 1991 and now. Text gets the same limits as live
+traffic (path 2,000 characters, title 300, referrer 2,000); browser and
+system names longer than 40 characters or with unusual characters become
+`Other`, versions must be digits and dots, and regions ISO 3166-2 codes.
+
 | Field | Type | Notes |
 |---|---|---|
 | `ts` | string | RFC 3339, UTC. **Required.** |

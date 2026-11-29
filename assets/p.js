@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Pagemeter tracker, docs/SPEC.md §4
 ((w, d, n, L, H) => {
-  const S = d.currentScript, A = k => S && S.getAttribute('data-' + k), on = k => A(k) == 'on'
+  const S = d.currentScript, A = k => S && S.tagName == 'SCRIPT' && S.getAttribute('data-' + k), on = k => A(k) == 'on'
   const site = A('site')
   if (!site) return console.warn('pagemeter: no data-site')
   const pm = w.pagemeter = w.pagemeter || {}, q = pm.q || []
@@ -11,16 +11,16 @@
   const ex = (A('exclude') || '').split(',').map(g => g.trim()).filter(g => g).map(g =>
     RegExp('^' + g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$'))
   const off = n.webdriver || (w != w.top && !on('frames')) || (!on('local') && (L.protocol == 'file:' ||
-    /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\]$)|\.localhost$/.test(L.hostname)))
+    /^(localhost|\[::1\]|(127|10)(\.\d+){3}|(192\.168|172\.(1[6-9]|2\d|3[01]))(\.\d+){2})$|\.localhost$/.test(L.hostname)))
   const ls = (f, ...a) => { try { return localStorage[f](...a) } catch (e) {} }
 
   const opt = () => { // §4.6
     const h = L.hash, o = h == '#pagemeter-optout', e = d.createElement('div')
     if (!o && h != '#pagemeter-optin') return
     o ? ls('setItem', K, '1') : ls('removeItem', K)
-    e.textContent = 'Pagemeter: opted ' + (o ? 'out' : 'in')
+    e.textContent = (ls('getItem', K) == '1') == o ? 'Pagemeter: opted ' + (o ? 'out' : 'in') : 'Pagemeter: not saved'
     e.style.cssText = 'position:fixed;bottom:0;background:#000;color:#fff'
-    d.body.append(e)
+    d.documentElement.append(e)
     setTimeout(() => e.remove(), 5e3)
   }
 
@@ -49,12 +49,14 @@
   }
   let last, cur = path(), tm, done
 
-  const pageview = pm.pageview = (o = {}) => {
+  const pageview = pm.pageview = o => {
+    o = o || {}
     const u = o.url ? abs(o.url) : url()
     send({ k: 'pv', u, r: o.referrer != null ? o.referrer : last || d.referrer, t: o.title || d.title })
     last = u
   }
-  const track = pm.track = (m, o = {}) => {
+  const track = pm.track = (m, o) => {
+    o = o || {}
     m = String(m || '').trim().slice(0, 100)
     if (m) send({ k: 'ev', n: m, u: o.path ? abs(o.path) : url(), t: o.title || d.title })
   }

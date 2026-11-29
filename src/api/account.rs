@@ -193,6 +193,13 @@ async fn login(
     headers: HeaderMap,
     JsonBody(req): JsonBody<LoginRequest>,
 ) -> ApiResult<Response> {
+    // No account can have a longer email address or password, so refuse
+    // these before they become rate-limit keys or reach the hasher.
+    if req.email.trim().len() > accounts::MAX_EMAIL_LEN
+        || req.password.len() > 4 * crate::auth::password::MAX_LENGTH
+    {
+        return Err(AccountError::Rejected.into());
+    }
     let ip = super::client_ip(&s, &headers, peer);
     let now = accounts::now();
     let email_key = req.email.trim().to_lowercase();

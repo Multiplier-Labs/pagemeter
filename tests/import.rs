@@ -357,3 +357,60 @@ fn raw_rows_users_and_resume() {
     write_lines(&newer, &[serde_json::json!({"format_version": 99})]);
     assert!(pagemeter::import::import(&conn, &site, &newer, &Default::default(), |_| {}).is_err());
 }
+
+/// A bad line anywhere stops the import before anything is written, so
+/// correcting the file and importing it again doesn't double earlier rows.
+#[test]
+fn bad_line_imports_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (conn, site) = new_db(&dir, "partial.db");
+    let ts = |s: i64| jiff::Timestamp::from_second(DAY0 + s).unwrap().to_string();
+    let hits = |conn: &Connection| -> i64 {
+        let raw: i64 = conn
+            .query_row("SELECT count(*) FROM hits", [], |r| r.get(0))
+            .unwrap();
+        let seg: i64 = conn
+            .query_row("SELECT coalesce(sum(hits), 0) FROM segments", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        raw + seg
+    };
+    let mut lines: Vec<serde_json::Value> = (0..6_001)
+        .map(|i| serde_json::json!({"ts": ts(i), "kind": "pageview", "path": "/", "group": "g"}))
+        .collect();
+    lines[6_000] = serde_json::json!({"ts": "nope", "kind": "pageview", "path": "/"});
+    let file = dir.path().join("history.ndjson");
+    write_lines(&file, &lines);
+    let e = pagemeter::import::import(&conn, &site, &file, &Default::default(), |_| {})
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("line 6001:"), "{e}");
+    assert_eq!(hits(&conn), 0);
+
+    lines[6_000] = serde_json::json!({"ts": ts(6_000), "kind": "pageview", "path": "/"});
+    write_lines(&file, &lines);
+    let r = pagemeter::import::import(&conn, &site, &file, &Default::default(), |_| {}).unwrap();
+    assert_eq!(r.rows, 6_001);
+    assert_eq!(hits(&conn), 6_001);
+
+    // Rows from before the web or from the future, and user lines for
+    // unknown sites, are refused up front too.
+    for bad in [
+        serde_json::json!({"ts": "0001-01-01T00:00:00Z", "kind": "pageview", "path": "/"}),
+        serde_json::json!({"ts": "2999-01-01T00:00:00Z", "kind": "pageview", "path": "/"}),
+        serde_json::json!({"type": "user", "email": "x@example.com", "sites": ["nope"]}),
+    ] {
+        let f = dir.path().join("bad-row.ndjson");
+        write_lines(&f, std::slice::from_ref(&bad));
+        assert!(
+            pagemeter::import::import(&conn, &site, &f, &Default::default(), |_| {}).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(
+        pagemeter::accounts::find_user(&conn, "x@example.com")
+            .unwrap()
+            .is_none()
+    );
+}

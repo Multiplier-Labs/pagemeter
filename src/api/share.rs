@@ -107,7 +107,7 @@ async fn shared_site(
     let site = public_site(&s, slug, &headers, peer).await?;
     let info = s
         .pool
-        .run(move |conn| {
+        .query(super::PUBLIC_QUERY_DEADLINE, move |conn| {
             let tz = jiff::tz::TimeZone::get(&site.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
             let bounds = stats::data_bounds(conn, site.id)?;
             let date = |t: i64| {
@@ -155,7 +155,7 @@ where
     let params = Params::parse(raw);
     guard_referrers(&site, &params, dim)?;
     s.pool
-        .run(move |conn| {
+        .query(super::PUBLIC_QUERY_DEADLINE, move |conn| {
             let sref = SiteRef::new(site.id, &site.timezone)?;
             let (q, info) = resolve_query(conn, &sref, &site.timezone, &params)?;
             if q.range.days() > PUBLIC_MAX_DAYS {
@@ -327,7 +327,7 @@ async fn realtime(
     };
     let rt = s
         .pool
-        .run(move |conn| {
+        .query(super::PUBLIC_QUERY_DEADLINE, move |conn| {
             Ok(RealtimeResponse {
                 realtime: stats::realtime(conn, site.id, jiff::Timestamp::now().as_second(), feed)?,
                 site: site.code.clone(),

@@ -16,7 +16,6 @@ const MORE = [
   ['yesterday', 'Yesterday'], ['28d', 'Last 28 days'], ['mtd', 'Month to date'], ['last_month', 'Last month'],
   ['ytd', 'Year to date'], ['all', 'All time'], ['custom', 'Custom range…'],
 ];
-const PERIOD_NAMES = Object.fromEntries([...PERIODS, ...MORE, ['7d', 'last 7 days'], ['30d', 'last 30 days'], ['90d', 'last 90 days'], ['12mo', 'last 12 months'], ['today', 'today']]);
 
 const METRICS = [
   ['visitors', 'Visitors', 'Distinct visitors per day, summed over the period: visitors can\'t be linked across days, so someone who came on two days counts twice.'],
@@ -144,9 +143,15 @@ function apiParams(st) {
 function compareText(st, info) {
   if (st.compare === 'none' || !info.compare_start) return '';
   if (st.compare === 'year') return 'vs a year earlier';
-  if (st.period === 'custom') return `vs ${fmt.range(info.compare_start, info.compare_end)}`;
-  return `vs previous ${(PERIOD_NAMES[st.period] || 'period').replace(/^last /, '').toLowerCase()}`;
+  const named = COMPARE_NAMES[st.period];
+  return named ? `vs ${named}` : `vs ${fmt.range(info.compare_start, info.compare_end)}`;
 }
+
+/** How the previous period reads for each preset; others show its dates. */
+const COMPARE_NAMES = {
+  today: 'yesterday', yesterday: 'the day before', '7d': 'previous 7 days', '28d': 'previous 28 days',
+  '30d': 'previous 30 days', '90d': 'previous 90 days', '12mo': 'previous 12 months', last_month: 'the month before',
+};
 
 // Chart labels -----------------------------------------------------------
 
@@ -228,7 +233,11 @@ export async function render(root, ctx) {
           clearInterval(waitTimer);
           light.classList.remove('idle');
           msg.textContent = 'Got the first hit! Loading your stats…';
-          site.first_data = 'now';
+          // A real date (today, in the site's time zone): other views format it.
+          let today;
+          try { today = new Intl.DateTimeFormat('en-CA', { timeZone: site.timezone }).format(new Date()); } catch (e) { today = new Date().toISOString().slice(0, 10); }
+          site.first_data = site.first_data || today;
+          site.last_data = today;
           setTimeout(() => { mount(emptyEl); load(); }, 1500);
         }
       } catch (e) { /* keep waiting */ }
@@ -653,14 +662,18 @@ export async function render(root, ctx) {
       csvBtn.textContent = 'Preparing…';
       try {
         const rows = [[DIM_NAMES[dim] || dim, 'Title', 'Visitors', isEvent ? 'Events' : 'Page views', 'Share', 'Previous visitors']];
-        for (let off = 0; off < 100000; off += 1000) {
+        // Advance by what came back: public dashboards return at most 100
+        // rows per request, whatever the limit asked for.
+        for (let off = 0; off < 100000;) {
           const b = (await fetchPage(1000, off)).breakdown;
           b.items.forEach((i) => rows.push([i.value, i.label || '', i.visitors, i.pageviews, i.share ?? '', i.previous_visitors ?? '']));
-          if (off + 1000 >= b.total) break;
+          off += b.items.length;
+          if (!b.items.length || off >= b.total) break;
         }
         download(`${site.code}-${dim}.csv`, rows.map((r) => r.map(csvCell).join(',')).join('\r\n'), 'text/csv');
       } catch (e) {
-        csvBtn.textContent = 'Download failed';
+        csvBtn.disabled = false;
+        csvBtn.textContent = 'Download failed; try again';
         return;
       }
       csvBtn.disabled = false;

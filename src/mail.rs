@@ -21,10 +21,39 @@ impl std::fmt::Debug for Mailer {
     }
 }
 
+/// Mail carries the SMTP password and live one-time links, so plain SMTP
+/// (or STARTTLS that a man in the middle can strip) is only allowed to a
+/// server on this machine.
+fn require_tls(url: &str) -> Result<(), String> {
+    let u = url::Url::parse(url).map_err(|e| format!("invalid SMTP URL: {e}"))?;
+    if u.scheme() != "smtp" {
+        return Ok(());
+    }
+    let required = u.query_pairs().any(|(k, v)| k == "tls" && v == "required");
+    // `smtp` isn't a special scheme to the URL parser, so an IP address
+    // comes back as a plain host string.
+    let local = u.host_str().is_some_and(|h| {
+        let h = h.trim_start_matches('[').trim_end_matches(']');
+        h.eq_ignore_ascii_case("localhost")
+            || h.parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    if required || local {
+        Ok(())
+    } else {
+        Err(
+            "the SMTP URL would send mail unencrypted: use smtps://host:465, or \
+             smtp://host:587?tls=required for STARTTLS"
+                .into(),
+        )
+    }
+}
+
 impl Mailer {
     /// `url` as `smtps://user:password@host:465` (implicit TLS) or
     /// `smtp://user:password@host:587?tls=required` (STARTTLS).
     pub fn new(url: &str, from: &str, public_url: &str) -> Result<Mailer, String> {
+        require_tls(url)?;
         let transport = AsyncSmtpTransport::<Tokio1Executor>::from_url(url)
             .map_err(|e| format!("invalid SMTP URL: {e}"))?
             .build();
@@ -38,9 +67,9 @@ impl Mailer {
         })
     }
 
-    /// The full URL of a link path such as `/invite/<token>`.
+    /// The full URL of a link path such as `/stats/invite/<token>`.
     pub fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.public_url)
+        crate::api::users::link_url(&self.public_url, path)
     }
 
     /// Send a one-time link. `invite` selects the wording (new account or

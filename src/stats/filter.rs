@@ -165,6 +165,12 @@ impl Op {
     }
 }
 
+/// Alternative values per filter, and their longest length in bytes
+/// (`contains` values: [`MAX_CONTAINS_LEN`]).
+pub const MAX_VALUES: usize = 100;
+pub const MAX_VALUE_LEN: usize = 2000;
+pub const MAX_CONTAINS_LEN: usize = 200;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilterError(pub String);
 
@@ -212,8 +218,17 @@ impl Filter {
         if values.is_empty() {
             return Err(FilterError(format!("filter {s:?} has no value")));
         }
-        if values.len() > 100 || values.iter().any(|v| v.len() > 2000) {
-            return Err(FilterError("filter has too many or too long values".into()));
+        // `contains` is a substring scan of every stored value, whose cost
+        // grows with the pattern's length, so its values are kept short.
+        let max_len = if op == Op::Contains {
+            MAX_CONTAINS_LEN
+        } else {
+            MAX_VALUE_LEN
+        };
+        if values.len() > MAX_VALUES || values.iter().any(|v| v.len() > max_len) {
+            return Err(FilterError(format!(
+                "a filter takes at most {MAX_VALUES} values of at most {max_len} bytes"
+            )));
         }
         Ok(Filter { dim, op, values })
     }
@@ -227,7 +242,15 @@ impl Filter {
         for item in items {
             let f = Filter::parse(item.as_ref())?;
             match out.iter_mut().find(|o| o.dim == f.dim && o.op == f.op) {
-                Some(o) => o.values.extend(f.values),
+                Some(o) => {
+                    o.values.extend(f.values);
+                    if o.values.len() > MAX_VALUES {
+                        return Err(FilterError(format!(
+                            "a filter takes at most {MAX_VALUES} values (repeated filters on \
+                             the same dimension and op are combined)"
+                        )));
+                    }
+                }
                 None => out.push(f),
             }
         }
@@ -546,6 +569,17 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].values, vec!["EE", "FI"]);
         assert_eq!(all[0].to_string(), "country:is:EE|FI");
+        // Value limits, per filter and after combining repeats.
+        let long = "a".repeat(MAX_CONTAINS_LEN + 1);
+        assert!(Filter::parse(&format!("page:is:/{long}")).is_ok());
+        assert!(Filter::parse(&format!("page:contains:{long}")).is_err());
+        let many = (0..60)
+            .map(|i| format!("/p{i}"))
+            .collect::<Vec<_>>()
+            .join("|");
+        let twice = [format!("page:is:{many}"), format!("page:is:{many}")];
+        assert!(Filter::parse_all(&twice[..1]).is_ok());
+        assert!(Filter::parse_all(&twice).is_err());
         for d in Dimension::ALL {
             assert_eq!(d.as_str().parse::<Dimension>().unwrap(), d);
         }

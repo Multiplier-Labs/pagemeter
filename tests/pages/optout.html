@@ -8,7 +8,7 @@
   const log = s => { document.getElementById('log').textContent += s + '\n' }
   const state = () => localStorage.getItem('pagemeter_optout')
   addEventListener('load', () => {
-    log('toast=' + document.body.lastElementChild.textContent)
+    log('toast=' + document.documentElement.lastElementChild.textContent)
     log('stored=' + state())
     setTimeout(() => history.pushState({}, '', '/after-optout'), 300)
     setTimeout(() => { location.hash = '#pagemeter-optin' }, 600)
