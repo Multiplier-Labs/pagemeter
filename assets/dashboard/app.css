@@ -383,3 +383,32 @@ h1:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .live-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.8rem; margin-top: 6px; }
 .live-page { max-width: 32rem; overflow-wrap: anywhere; }
 .nowrap { white-space: nowrap; }
+
+/* Settings (package H) --------------------------------------------------- */
+
+.settings-content { min-width: 0; }
+.settings-content .stack > .row h1 { margin-bottom: 0; }
+.fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 14px; margin: 0 0 14px; }
+.fieldset legend { font-weight: 550; padding: 0 4px; }
+.fieldset .check { margin: 6px 0; }
+.copy-row { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; margin: 8px 0; }
+.copy-row .snippet { flex: 1 1 280px; min-width: 0; margin: 0; }
+.label { font-weight: 550; margin-bottom: 4px; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 8px 0 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.codes { columns: 2; list-style: none; padding: 0; margin: 12px 0; }
+.codes li { padding: 3px 0; }
+.qr-box { display: inline-block; padding: 8px; background: #ffffff; border-radius: var(--radius-sm); border: 1px solid var(--border); }
+.qr-box svg { display: block; width: 200px; height: 200px; max-width: 100%; }
+.secret { letter-spacing: 0.04em; overflow-wrap: anywhere; }
+.actions-cell { gap: 6px; flex-wrap: wrap; }
+.section h3 { margin: 18px 0 8px; }
+.section h2 + * { margin-top: 10px; }
+@media (max-width: 480px) { .codes { columns: 1; } }
+/* `.wrap` resets padding, which dropped main's vertical spacing. */
+main.wrap { padding-top: 24px; padding-bottom: 48px; }
+/* Headings take focus after navigation (for screen readers) but aren't
+   interactive, so they show no focus ring. */
+.settings-content h1[tabindex="-1"]:focus { outline: none; }
+.settings-content select { max-width: 100%; }
