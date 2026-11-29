@@ -210,7 +210,7 @@ impl Recorder {
             })?;
         let mut reloads = 0;
         for hit in batch {
-            if self.insert(&tx, hit, next_id)? {
+            if self.insert(tx, hit, next_id)? {
                 next_id += 1;
             } else {
                 reloads += 1;
