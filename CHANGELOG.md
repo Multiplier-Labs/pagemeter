@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- API error responses use `https://pagemeter.org/problems/…` as the problem
+  `type` URI; it pointed at the wrong domain (`pagemeter.io`).
+
 ## [0.3.0] - 2026-11-29
 
 ### Added

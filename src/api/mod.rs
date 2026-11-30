@@ -320,7 +320,7 @@ impl IntoResponse for ApiError {
             .unwrap_or("Error")
             .to_string();
         let body = Problem {
-            kind: format!("https://pagemeter.io/problems/{}", self.kind),
+            kind: format!("https://pagemeter.org/problems/{}", self.kind),
             title,
             status: self.status.as_u16(),
             detail: self.detail,
