@@ -21,7 +21,6 @@ disclosing the issue.
 |---|---|
 | Latest release (0.3.x) | Yes |
 | Earlier releases | Upgrade to the latest; fixes aren't backported |
-| 0.1 (`pagemeter-legacy`) | No (archived) |
 
 Pagemeter follows semantic versioning; every upgrade migrates the database
 automatically.

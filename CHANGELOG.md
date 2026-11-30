@@ -153,8 +153,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.2.0] - 2026-11-29
 
-The first release of the rewrite (the earlier 0.1 is archived as
-`pagemeter-legacy`).
+The first release of the rewrite.
 
 ### Added
 

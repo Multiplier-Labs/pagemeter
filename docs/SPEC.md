@@ -28,7 +28,7 @@ from any other analytics product.
   referrer categories, are compiled independently from public documentation
   and observed traffic. Each list's sources are noted in a comment.
 - The repository starts with a fresh history. No code, history or tests are
-  imported from the archived 0.1 repository.
+  imported from 0.1.
 - Brand assets (name, logos, icons, colours) belong to Multiplier Labs and
   carry over.
 - The dashboard keeps the visual look of 0.1. That look is taken only from
@@ -819,7 +819,6 @@ search-console keyword import; multi-instance read replicas.
 
 - **D1. Production history carries over** to 0.2 through the separate
   converter and the cutover in §13.3.
-- **D2. Repositories.** The 0.1 repository is renamed `pagemeter-legacy` and
-  archived, with a notice pointing here. 0.2 lives in a new `pagemeter`
-  repository with a fresh history.
+- **D2. Repositories.** 0.2 lives in a new `pagemeter` repository with a
+  fresh history; the 0.1 repository is deleted.
 - **D3. Viewer roles (§9.2) and public dashboards (§9.4) are in 0.2.**

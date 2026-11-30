@@ -19,9 +19,7 @@ Website: **[pagemeter.org](https://pagemeter.org)**
   to a REST API and a fast, accessible dashboard.
 
 > **Status: early releases.** Since 0.2, Pagemeter is a new implementation, written
-> from scratch against the [specification](docs/SPEC.md). The earlier 0.1 line is archived at
-> [Multiplier-Labs/pagemeter-legacy](https://github.com/Multiplier-Labs/pagemeter-legacy)
-> and is unrelated code under a different licence.
+> from scratch against the [specification](docs/SPEC.md).
 
 ## Quick start
 
