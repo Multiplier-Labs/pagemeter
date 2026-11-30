@@ -6,6 +6,8 @@ Self-hosted, privacy-friendly web analytics in one small binary and one
 SQLite file, with a built-in MCP server so your AI assistant can answer
 "where did traffic come from last week?" directly.
 
+Website: **[pagemeter.org](https://pagemeter.org)**
+
 - **Privacy by construction**: no cookies, no fingerprinting, no IP
   addresses on disk. Visitors are counted with a daily-rotating salted hash
   that lives only in memory. See [PRIVACY.md](PRIVACY.md).
@@ -16,7 +18,7 @@ SQLite file, with a built-in MCP server so your AI assistant can answer
 - **AI-native**: a read-only MCP server over Streamable HTTP and stdio, next
   to a REST API and a fast, accessible dashboard.
 
-> **Status: first release.** Pagemeter 0.2 is a new implementation, written
+> **Status: early releases.** Since 0.2, Pagemeter is a new implementation, written
 > from scratch against the [specification](docs/SPEC.md). The earlier 0.1 line is archived at
 > [Multiplier-Labs/pagemeter-legacy](https://github.com/Multiplier-Labs/pagemeter-legacy)
 > and is unrelated code under a different licence.

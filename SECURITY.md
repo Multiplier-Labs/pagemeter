@@ -19,7 +19,7 @@ disclosing the issue.
 
 | Version | Supported |
 |---|---|
-| Latest release (0.2.x) | Yes |
+| Latest release (0.3.x) | Yes |
 | Earlier releases | Upgrade to the latest; fixes aren't backported |
 | 0.1 (`pagemeter-legacy`) | No (archived) |
 

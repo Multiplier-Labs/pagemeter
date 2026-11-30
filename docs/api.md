@@ -35,7 +35,7 @@ must be same-origin and send `X-CSRF-Token` when they change something.
 Errors use RFC 9457 problem details (`application/problem+json`):
 
 ```json
-{"type": "https://pagemeter.io/problems/invalid-request", "title": "Bad Request",
+{"type": "https://pagemeter.org/problems/invalid-request", "title": "Bad Request",
  "status": 400, "detail": "unknown dimension \"pages\""}
 ```
 

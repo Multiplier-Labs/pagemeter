@@ -1,6 +1,6 @@
 # Contributing to Pagemeter
 
-Thanks for your interest! Pagemeter 0.2 is being built against
+Thanks for your interest! Pagemeter is being built against
 [docs/SPEC.md](docs/SPEC.md). Read it before you start, and open an issue
 before large changes.
 
